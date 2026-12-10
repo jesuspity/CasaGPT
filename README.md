@@ -1,6 +1,6 @@
-# Casa GPT v3.3
+# Casa GPT v3.4
 
-Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, e gera programas e documentos para baixar.
+Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, gera programas e documentos para baixar e, no **modo Agente**, cria, edita e executa arquivos numa pasta de trabalho de cada conversa.
 
 **Duas formas de abrir, o mesmo programa:**
 
@@ -52,6 +52,7 @@ O programa pede login. Os usuários ficam em **`users.json`**, na pasta do progr
 - **Troque as senhas padrão.** Edite o arquivo com qualquer editor; vale no próximo login, sem reiniciar.
 - Trocar a senha ou remover um usuário desconecta as sessões abertas dele.
 - `"admin": true` permite alterar Configurações (provedores e chaves). Cada usuário vê só as próprias conversas.
+- `"agente": true` libera o **modo Agente** para um usuário comum (administradores já têm por padrão). Exemplo: `{ "usuario": "eletrica", "senha": "…", "nome": "Elétrica", "admin": false, "agente": true }`.
 - Conversas criadas antes do login existir ficam com os administradores.
 - 5 senhas erradas seguidas bloqueiam novas tentativas por 60 s.
 
@@ -89,7 +90,7 @@ O provedor **ChatGPT (sua conta)** usa o login da sua assinatura do ChatGPT (Plu
 3. Os modelos da sua assinatura (ex.: GPT-6.2-Sol, GPT-6.2-Astra) aparecem no seletor.
 
 - O login do Casa GPT fica em `~/.casagpt/codex-home`, **separado** do app Codex do computador e fora do Google Drive. Se um novo login for cancelado ou falhar, o anterior é restaurado.
-- As ferramentas do Codex (terminal, arquivos, navegador, plugins) ficam **desligadas**: o ChatGPT só responde texto e não acessa o computador, mesmo para quem entra pela internet.
+- As ferramentas próprias do Codex (terminal, navegador, plugins) ficam **desligadas** e ele roda em modo somente leitura. Nos modos Chat e Programador o ChatGPT só responde texto. No **modo Agente** ele recebe as ferramentas do Casa GPT (as mesmas dos outros provedores, pela pasta de trabalho da conversa e pelo sandbox).
 - O uso conta nos limites da sua assinatura. A resposta chega inteira ao final (sem efeito de digitação).
 
 ## Arquivos que o programa lê
@@ -136,6 +137,25 @@ Para cada provedor você pode: ativar/desativar, mudar a URL, escolher a chave (
 
 Por padrão as chaves são lidas de `apis.json` na pasta do projeto (o caminho pode ser alterado em **Configurações → Geral**). O arquivo é lido a cada uso, então editar uma chave lá vale na hora. As chaves **nunca são enviadas ao navegador**: a interface mostra só uma prévia mascarada.
 
+## Modo Agente: a IA trabalha com arquivos
+
+No seletor do campo de mensagem escolha **Chat**, **Programador** ou **Agente**. No modo **Agente**, a IA usa ferramentas para trabalhar de verdade numa **pasta de trabalho exclusiva da conversa**:
+
+| Ferramenta | O que faz |
+|---|---|
+| Listar, ler, procurar | Lê código e texto com números de linha; PDF (com OCR), Word, Excel, PowerPoint e LibreOffice viram texto |
+| Criar, editar, mover, apagar | Cria arquivos e pastas, troca trechos exatos, renomeia e remove |
+| Executar comandos | Python, Node, npm, npx, git, deno, curl… para instalar dependências, rodar e testar programas |
+| Criar documentos | Word, LibreOffice Writer, PDF, Excel, LibreOffice Calc, PowerPoint e LibreOffice Impress a partir de Markdown |
+| Baixar da internet | Baixa arquivos (http/https) para a pasta |
+
+- Ações aparecem ao vivo em cada resposta (**Ações (N)**, com o comando, a saída e os erros de cada passo).
+- O painel **Arquivos** (ícone de pasta no topo) mostra a pasta: pré-visualizar texto e imagens, baixar um arquivo, uma pasta ou **tudo em .zip**, apagar e enviar arquivos (botão ou arrastar). Anexos enviados no modo Agente também vão para a pasta.
+- Funciona com modelos que aceitam ferramentas: Groq (GPT OSS 120B, Llama, Qwen…), Google Gemini, OpenRouter, FreeLLM API, Ollama (modelos com tools) e **ChatGPT pela sua conta**. Se o provedor pedir para esperar (limite por minuto), o agente espera e continua sozinho.
+- As pastas ficam em `~/.casagpt/workspaces/<conversa>` (fora do Google Drive) e são apagadas junto com a conversa.
+
+**Segurança dos comandos (macOS):** cada comando roda num **sandbox do macOS** que só deixa escrever na pasta da conversa, não lê suas outras pastas (Documentos, Google Drive, chaves, `users.json`…), não abre aplicativos, não controla outros programas (AppleScript), não lê a área de transferência, não acessa o Keychain e não alcança serviços do próprio computador (`localhost`). Cada comando tem tempo limite (até 15 min). Em **Configurações → Geral → Modo Agente** dá para desligar a execução de comandos ou o acesso à internet (endereços da rede local ficam sempre bloqueados para downloads). No Windows e no Linux o agente manipula arquivos, mas a execução de comandos fica desativada.
+
 ## Recursos
 
 - Conversas múltiplas salvas em `data/chats/` (JSON), com busca, fixar, renomear, excluir e baixar (Markdown, Word, LibreOffice, PDF, .zip de códigos).
@@ -145,6 +165,7 @@ Por padrão as chaves são lidas de `apis.json` na pasta do projeto (o caminho p
 - Editar uma pergunta e reenviar; refazer a última resposta (inclusive com outro modelo).
 - Anexos (até 20 por mensagem, 50 MB cada): PDF (com OCR), Office, LibreOffice, imagens, código e .zip. O texto é extraído no servidor e o progresso ("Lendo…", "Reconhecendo o texto…") aparece na conversa.
 - Modo programador e downloads de código, documentos e projetos.
+- Modo Agente: cria, edita e executa arquivos numa pasta de trabalho por conversa, com painel de arquivos e sandbox.
 - Markdown, tabelas, código com botão de cópia e fórmulas LaTeX.
 - Instruções do sistema, temperatura, limite de tokens e tamanho do histórico configuráveis.
 - Tema claro/escuro e layout para celular.
@@ -193,14 +214,20 @@ CasaGPT/
 ├── data/                  # conversas, anexos e settings.json (criado automaticamente)
 ├── server/
 │   ├── index.js           # API HTTP + streaming
-│   └── lib/
-│       ├── providers.js   # listagem de modelos e chat (formato OpenAI)
-│       ├── settings.js    # provedores, presets e leitura do apis.json
-│       ├── attachments.js # anexos: PDF com OCR, Office, LibreOffice, planilhas, .zip
-│       ├── chatgpt.js     # ChatGPT pela sua conta (Codex oficial, sem ferramentas)
-│       └── storage.js     # gravação das conversas
+│   ├── lib/
+│   │   ├── providers.js   # listagem de modelos e chat (formato OpenAI)
+│   │   ├── settings.js    # provedores, presets e leitura do apis.json
+│   │   ├── attachments.js # anexos: PDF com OCR, Office, LibreOffice, planilhas, .zip
+│   │   ├── chatgpt.js     # ChatGPT pela sua conta (Codex oficial; ferramentas do Casa GPT no modo Agente)
+│   │   ├── agent.js       # ciclo do modo Agente (chamada de ferramentas)
+│   │   ├── agentTools.js  # ferramentas: arquivos, comandos, documentos, downloads
+│   │   ├── workspace.js   # pasta de trabalho de cada conversa (caminhos confinados)
+│   │   ├── sandbox.js     # execução de comandos no sandbox do macOS
+│   │   └── storage.js     # gravação das conversas
+│   └── mcp-server.js      # ferramentas do Agente para o ChatGPT (protocolo MCP)
 ├── src/                   # interface React
 │   ├── App.jsx
+│   ├── AgentUI.jsx        # lista de ações e painel Arquivos do modo Agente
 │   ├── ModelPicker.jsx
 │   ├── ConnectScreen.jsx  # tela de conexão do site
 │   ├── LoginScreen.jsx    # tela de login

@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 3.4.0 — modo Agente: código e chat que manipulam arquivos
+
+- Novo seletor de modo no campo de mensagem: **Chat**, **Programador** e **Agente**.
+- **Modo Agente**: a IA lista, lê, cria, edita, move e apaga arquivos, procura texto, executa comandos (Python, Node, npm, git…), cria documentos Word/Excel/PowerPoint/PDF/LibreOffice e baixa arquivos, numa pasta de trabalho exclusiva de cada conversa.
+- Ações ao vivo em cada resposta (**Ações (N)**), com comando, saída e erros.
+- Painel **Arquivos**: árvore da pasta, pré-visualização de texto e imagens, baixar arquivo/pasta/tudo em .zip, apagar e enviar arquivos.
+- Comandos rodam num **sandbox do macOS**: só escrevem na pasta da conversa, sem ler outras pastas, abrir apps, usar AppleScript, área de transferência, Keychain ou serviços locais.
+- Funciona com Groq, Gemini (com as assinaturas de raciocínio exigidas pelo Google), OpenRouter, FreeLLM API, Ollama e ChatGPT pela sua conta (ferramentas entregues ao Codex por um servidor MCP local).
+- Espera e tenta de novo sozinho quando o provedor está ocupado ou no limite por minuto; resultados antigos de ferramentas são resumidos para economizar tokens.
+- Permissão por usuário: administradores por padrão; outros com `"agente": true` no `users.json`. Opções em **Configurações → Geral → Modo Agente** (comandos e internet).
+
 ## 3.3.0 — arquivos, programas e ChatGPT
 
 - **PDF digitalizado agora é lido**: OCR automático (português e inglês) quando as páginas são imagens. Antes, esses PDFs chegavam vazios ao modelo.

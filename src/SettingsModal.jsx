@@ -257,6 +257,8 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
         temperature: settings.temperature,
         maxTokens: settings.maxTokens,
         historyLimit: settings.historyLimit,
+        agentCommands: settings.agentCommands !== false,
+        agentNetwork: settings.agentNetwork !== false,
         defaultModel: settings.defaultModel,
         allowedOrigins: String(settings.allowedOriginsText ?? (settings.allowedOrigins || []).join('\n')),
         providers: settings.providers.map(p => ({ ...p, apiKey: p.apiKey === '__keep__' ? '__keep__' : String(p.apiKey || '').trim() }))
@@ -319,6 +321,11 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
           ) : tab === 'general' ? (
             <div className="general-form">
               <RemoteAccess notify={notify} />
+              <div className="agent-settings">
+                <div className="agent-settings-head"><strong>Modo Agente</strong><small>A IA trabalha numa pasta exclusiva de cada conversa (fica em <code>~/.casagpt/workspaces</code>). Liberado para administradores e para quem tiver <code>"agente": true</code> no users.json.</small></div>
+                <label className="check-line"><input type="checkbox" checked={settings.agentCommands !== false} onChange={e => patch({ agentCommands: e.target.checked })} /><span><strong>Executar comandos e programas</strong><small>Python, Node, npm, git… dentro de um sandbox do macOS: só escreve na pasta da conversa, não lê suas outras pastas, não abre apps e não acessa serviços locais.</small></span></label>
+                <label className="check-line"><input type="checkbox" checked={settings.agentNetwork !== false} onChange={e => patch({ agentNetwork: e.target.checked })} /><span><strong>Acesso à internet</strong><small>Permite instalar pacotes (pip, npm) e baixar arquivos. Endereços da sua rede local continuam bloqueados.</small></span></label>
+              </div>
               <label className="field"><span>Arquivo de chaves (apis.json)</span><input value={settings.apisFile} onChange={e => patch({ apisFile: e.target.value })} /><small>Caminho completo do JSON com suas chaves. Os provedores leem a chave por referência, ex.: <code>openrouter.api_key</code>. As chaves nunca são enviadas ao navegador.</small></label>
               <label className="field"><span>Modelo padrão para novas conversas</span>
                 <select value={settings.defaultModel} onChange={e => patch({ defaultModel: e.target.value })}>

@@ -118,53 +118,60 @@ async function extractImageText(buffer) {
   return meaningful(text) >= 25 ? text : '';
 }
 
+/**
+ * Extrai o texto de um arquivo (PDF com OCR, Office, LibreOffice, planilhas, .zip, imagens…).
+ * Devolve { kind, text, ocr, note }; text é null quando não há texto aproveitável.
+ */
+export async function extractDocumentText(buffer, name, mime = '', { onStatus, maxChars = MAX_TEXT_CHARS } = {}) {
+  const kind = kindOf({ originalname: name, mimetype: mime });
+  let text = null;
+  let note = '';
+  let ocr = false;
+  try {
+    if (kind !== 'binary' && kind !== 'text') onStatus?.(`Lendo ${name}…`);
+    if (kind === 'text') text = decodeText(buffer);
+    else if (kind === 'pdf') ({ text, ocr } = await extractPdf(buffer, onStatus, name));
+    else if (kind === 'sheet') text = await extractSheet(buffer);
+    else if (kind === 'doc') text = await extractDoc(buffer);
+    else if (kind === 'office') {
+      text = await parseWithOffice(buffer, { fileType: path.extname(name).slice(1).toLowerCase(), ocr: false });
+      // Documentos que são só imagens (ex.: digitalização colada no Word): tenta OCR.
+      if (meaningful(text) < MIN_CHARS_PER_PAGE) {
+        onStatus?.(`Reconhecendo o texto das imagens de ${name} (OCR)…`);
+        const viaOcr = await parseWithOffice(buffer, { fileType: path.extname(name).slice(1).toLowerCase(), ocr: true });
+        if (meaningful(viaOcr) > meaningful(text)) { text = viaOcr; ocr = true; }
+      }
+    } else if (kind === 'zip') text = await extractZip(buffer);
+    else if (kind === 'image') {
+      onStatus?.(`Procurando texto na imagem ${name}…`);
+      text = await extractImageText(buffer).catch(() => '');
+      ocr = Boolean(text);
+    }
+  } catch (error) {
+    note = `Não foi possível ler o conteúdo (${error.message}).`;
+    text = null;
+  }
+  if (kind === 'pdf' && text !== null && !meaningful(text)) note = 'PDF sem texto legível, nem por OCR.';
+  if (kind === 'legacy-ppt') note = 'PowerPoint antigo (.ppt) não é suportado: salve como .pptx ou PDF e envie de novo.';
+  if (kind === 'binary') note = 'Formato binário não suportado.';
+  if (kind !== 'image' && kind !== 'pdf' && text !== null && !meaningful(text) && !note) note = 'O arquivo parece não ter texto.';
+  if (text && meaningful(text)) {
+    if (text.length > maxChars) text = `${text.slice(0, maxChars)}\n\n[... conteúdo truncado: ${text.length.toLocaleString('pt-BR')} caracteres no total]`;
+  } else {
+    text = null;
+  }
+  return { kind, text, ocr, note };
+}
+
 /** Salva os arquivos enviados e extrai o texto dos documentos. onStatus recebe mensagens de progresso. */
 export async function processUploads(chatId, files = [], { onStatus } = {}) {
   const out = [];
   for (const file of files) {
-    const kind = kindOf(file);
     const stored = saveUpload(chatId, file);
     const name = file.originalname;
-    let text = null;
-    let note = '';
-    let ocr = false;
-    try {
-      if (kind !== 'binary' && kind !== 'text') onStatus?.(`Lendo ${name}…`);
-      if (kind === 'text') text = decodeText(file.buffer);
-      else if (kind === 'pdf') ({ text, ocr } = await extractPdf(file.buffer, onStatus, name));
-      else if (kind === 'sheet') text = await extractSheet(file.buffer);
-      else if (kind === 'doc') text = await extractDoc(file.buffer);
-      else if (kind === 'office') {
-        text = await parseWithOffice(file.buffer, { fileType: path.extname(name).slice(1).toLowerCase(), ocr: false });
-        // Documentos que são só imagens (ex.: digitalização colada no Word): tenta OCR.
-        if (meaningful(text) < MIN_CHARS_PER_PAGE) {
-          onStatus?.(`Reconhecendo o texto das imagens de ${name} (OCR)…`);
-          const viaOcr = await parseWithOffice(file.buffer, { fileType: path.extname(name).slice(1).toLowerCase(), ocr: true });
-          if (meaningful(viaOcr) > meaningful(text)) { text = viaOcr; ocr = true; }
-        }
-      } else if (kind === 'zip') text = await extractZip(file.buffer);
-      else if (kind === 'image') {
-        onStatus?.(`Procurando texto na imagem ${name}…`);
-        text = await extractImageText(file.buffer).catch(() => '');
-        ocr = Boolean(text);
-      }
-    } catch (error) {
-      note = `Não foi possível ler o conteúdo (${error.message}).`;
-      text = null;
-    }
-    if (kind === 'pdf' && text !== null && !meaningful(text)) note = 'PDF sem texto legível, nem por OCR.';
-    if (kind === 'legacy-ppt') note = 'PowerPoint antigo (.ppt) não é suportado: salve como .pptx ou PDF e envie de novo.';
-    if (kind === 'binary') note = 'Formato binário não suportado: apenas o nome foi enviado ao modelo.';
-    if (kind !== 'image' && kind !== 'pdf' && text !== null && !meaningful(text) && !note) note = 'O arquivo parece não ter texto.';
-    if (text && meaningful(text)) {
-      if (text.length > MAX_TEXT_CHARS) {
-        text = `${text.slice(0, MAX_TEXT_CHARS)}\n\n[... conteúdo truncado: ${text.length.toLocaleString('pt-BR')} caracteres no total]`;
-      }
-      fs.writeFileSync(`${uploadPath(chatId, stored)}.txt`, text);
-    } else {
-      text = null;
-    }
-    out.push({ name, mime: file.mimetype || '', size: file.size, stored, kind, hasText: Boolean(text), ocr, chars: text ? text.length : 0, note });
+    const { kind, text, ocr, note } = await extractDocumentText(file.buffer, name, file.mimetype, { onStatus });
+    if (text) fs.writeFileSync(`${uploadPath(chatId, stored)}.txt`, text);
+    out.push({ name, mime: file.mimetype || '', size: file.size, stored, kind, hasText: Boolean(text), ocr, chars: text ? text.length : 0, note: kind === 'binary' ? 'Formato binário não suportado: apenas o nome foi enviado ao modelo.' : note });
   }
   return out;
 }
@@ -187,7 +194,11 @@ function imageDataURI(chatId, file) {
  * mensagens mais recentes (includeImages) para não estourar o contexto.
  */
 export function toProviderMessage(chatId, message, { includeImages = true } = {}) {
-  if (message.role === 'assistant') return { role: 'assistant', content: message.text || '' };
+  if (message.role === 'assistant') {
+    // Lembra o modelo do que o agente já fez nas respostas anteriores.
+    const done = (message.steps || []).filter(s => s.status !== 'running').slice(-40).map(s => `- ${s.summary || s.name}${s.status === 'error' ? ' (falhou)' : ''}`);
+    return { role: 'assistant', content: `${message.text || ''}${done.length ? `\n\n[Ações realizadas nesta resposta:\n${done.join('\n')}]` : ''}` };
+  }
   let text = message.text || '';
   const images = [];
   for (const file of message.files || []) {

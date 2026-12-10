@@ -182,3 +182,82 @@ export async function streamChat({ provider, model, messages, signal, onEvent })
     }
   }
 }
+
+/**
+ * Como streamChat, mas oferecendo ferramentas (function calling). Repassa texto e
+ * raciocínio em tempo real e devolve { text, toolCalls, finishReason }.
+ */
+export async function streamChatWithTools({ provider, model, messages, tools, signal, onEvent }) {
+  const settings = getSettings();
+  const body = { model, messages, stream: true, tools, tool_choice: 'auto' };
+  if (settings.temperature !== undefined && settings.temperature !== null) body.temperature = Math.min(Number(settings.temperature), 1);
+  const response = await fetch(`${provider.baseURL}/chat/completions`, { method: 'POST', headers: headersFor(provider, settings), body: JSON.stringify(body), signal });
+  if (!response.ok || !response.body) {
+    const text = await response.text().catch(() => '');
+    const message = extractError(text) || `HTTP ${response.status}`;
+    const noTools = /tool|function/i.test(message) && /support|not available|unsupported|invalid/i.test(message);
+    const error = new Error(noTools ? `${provider.name}: este modelo não aceita ferramentas (modo Agente). Escolha outro, por exemplo Groq · GPT OSS 120B ou Gemini. Detalhe: ${message}` : `${provider.name}: ${message}`);
+    error.status = response.status;
+    throw error;
+  }
+  const calls = [];
+  let text = '';
+  let finishReason = '';
+  const addCalls = list => {
+    for (const call of list || []) {
+      // Sem "index" (alguns provedores): mesmo id = mesma chamada; id novo = nova chamada.
+      let index = call.index;
+      if (!Number.isInteger(index)) {
+        const known = call.id ? calls.findIndex(c => c && c.id === call.id) : -1;
+        index = known >= 0 ? known : (call.id || !calls.length ? calls.length : calls.length - 1);
+      }
+      const slot = calls[index] || (calls[index] = { id: '', name: '', arguments: '' });
+      if (call.id) slot.id = call.id;
+      // Gemini: a "thought_signature" precisa voltar junto com a chamada na próxima rodada.
+      if (call.extra_content) slot.extra_content = { ...(slot.extra_content || {}), ...call.extra_content };
+      if (call.function?.name) slot.name += call.function.name;
+      if (call.function?.arguments) slot.arguments += typeof call.function.arguments === 'string' ? call.function.arguments : JSON.stringify(call.function.arguments);
+    }
+  };
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const json = await response.json();
+    const msg = json.choices?.[0]?.message || {};
+    if (msg.reasoning || msg.reasoning_content) onEvent({ type: 'reasoning', delta: msg.reasoning || msg.reasoning_content });
+    if (msg.content) { text = msg.content; onEvent({ type: 'text', delta: msg.content }); }
+    addCalls(msg.tool_calls);
+    finishReason = json.choices?.[0]?.finish_reason || '';
+    if (json.usage) onEvent({ type: 'usage', usage: json.usage });
+  } else {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let reportedModel = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        let chunk;
+        try { chunk = JSON.parse(data); } catch { continue; }
+        if (chunk.error) throw new Error(`${provider.name}: ${chunk.error.message || JSON.stringify(chunk.error)}`);
+        if (!reportedModel && chunk.model) { onEvent({ type: 'model', model: chunk.model }); reportedModel = true; }
+        const choice = chunk.choices?.[0] || {};
+        const delta = choice.delta || {};
+        const reasoning = delta.reasoning || delta.reasoning_content || delta.thinking;
+        if (typeof reasoning === 'string' && reasoning) onEvent({ type: 'reasoning', delta: reasoning });
+        if (typeof delta.content === 'string' && delta.content) { text += delta.content; onEvent({ type: 'text', delta: delta.content }); }
+        if (delta.tool_calls) addCalls(delta.tool_calls);
+        if (choice.finish_reason) finishReason = choice.finish_reason;
+        if (chunk.usage) onEvent({ type: 'usage', usage: chunk.usage });
+      }
+    }
+  }
+  const toolCalls = calls.filter(c => c && c.name).map((c, i) => ({ ...c, id: c.id || `call_${Date.now().toString(36)}_${i}` }));
+  return { text, toolCalls, finishReason };
+}

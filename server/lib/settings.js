@@ -79,6 +79,8 @@ function defaultSettings() {
     favorites: [],
     allowedOrigins: [],
     remoteAccess: false,
+    agentCommands: true,
+    agentNetwork: true,
     chatgptAdded: true,
     providers: []
   };

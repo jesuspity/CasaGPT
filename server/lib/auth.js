@@ -30,7 +30,9 @@ export function loadUsers() {
             username: String(u.usuario ?? u.username ?? '').trim().toLowerCase(),
             password: String(u.senha ?? u.password ?? ''),
             name: String(u.nome ?? u.name ?? u.usuario ?? u.username ?? ''),
-            admin: Boolean(u.admin)
+            admin: Boolean(u.admin),
+            // Modo Agente (arquivos e comandos): administradores por padrão; outros só com "agente": true.
+            agent: Boolean(u.agente ?? u.agent ?? u.admin)
           }))
           .filter(u => u.username && u.password)
       };
@@ -135,7 +137,7 @@ export function authenticate(token) {
 }
 
 export function publicUser(user) {
-  return { username: user.username, name: user.name || user.username, admin: user.admin };
+  return { username: user.username, name: user.name || user.username, admin: user.admin, agent: Boolean(user.agent) };
 }
 
 export function tokenFrom(req) {

@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './storage.js';
+import { displayArgs } from './agent.js';
 
 const require = createRequire(import.meta.url);
 const WORK_DIR = path.join(DATA_DIR, 'chatgpt-work');
@@ -174,13 +176,15 @@ function writeImages(messages, dir) {
   return files;
 }
 
-function buildPrompt(messages) {
+function buildPrompt(messages, { agent = false } = {}) {
   const system = messages.filter(m => m.role === 'system').map(m => textOf(m.content)).join('\n\n');
   const chat = messages.filter(m => m.role !== 'system');
   const last = chat.at(-1);
   const history = chat.slice(0, -1).map(m => `### ${m.role === 'user' ? 'Usuário' : 'Assistente'}\n${textOf(m.content)}`).join('\n\n');
   return [
-    'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda apenas com texto (Markdown). Você não tem acesso a terminal, arquivos ou internet nesta conversa; não tente usar ferramentas.',
+    agent
+      ? 'Você está respondendo dentro do Casa GPT, no modo Agente. Para trabalhar com arquivos, comandos, documentos e downloads use SOMENTE as ferramentas do servidor MCP "casa" (list_files, read_file, write_file, edit_file, delete_path, move_path, make_dir, search_files, run_command, create_document, download_url). Elas atuam na pasta de trabalho desta conversa. Responda em Markdown.'
+      : 'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda apenas com texto (Markdown). Você não tem acesso a terminal, arquivos ou internet nesta conversa; não tente usar ferramentas.',
     system ? `<instrucoes_do_sistema>\n${system}\n</instrucoes_do_sistema>` : '',
     history ? `<historico_da_conversa>\n${history}\n</historico_da_conversa>` : '',
     `<mensagem_atual_do_usuario>\n${textOf(last?.content)}\n</mensagem_atual_do_usuario>`,
@@ -188,10 +192,20 @@ function buildPrompt(messages) {
   ].filter(Boolean).join('\n\n');
 }
 
-export async function streamChatGPT({ model, messages, signal, onEvent, reasoningEffort }) {
-  const status = await loginStatus();
+const MCP_SERVER = fileURLToPath(new URL('../mcp-server.js', import.meta.url));
+const toml = value => JSON.stringify(value);
+
+/**
+ * Conversa com o ChatGPT. Com agent = { root, network, allowCommands }, o Codex recebe
+ * as ferramentas do Casa GPT (servidor MCP) para trabalhar na pasta de trabalho.
+ * oss = 'ollama' usa um modelo local no lugar do ChatGPT (usado em testes).
+ */
+export async function streamChatGPT({ model, messages, signal, onEvent, reasoningEffort, agent = null, oss = null }) {
+  const status = oss ? { installed: true, loggedIn: true } : await loginStatus();
   if (!status.installed) throw new Error('ChatGPT: o Codex não está instalado. Rode "npm install" na pasta do Casa GPT.');
   if (!status.loggedIn) throw new Error('ChatGPT: entre com sua conta em Configurações → Provedores → ChatGPT.');
+  const workDir = agent ? agent.root : WORK_DIR;
+  const steps = [];
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'casagpt-img-'));
   const images = writeImages(messages, tmp);
@@ -200,20 +214,28 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
     '--sandbox', 'read-only', '-c', 'approval_policy="never"',
     ...(reasoningEffort ? ['-c', `model_reasoning_effort="${reasoningEffort}"`] : []),
     ...DISABLED_FEATURES.flatMap(f => ['--disable', f]),
+    ...(oss ? ['--oss', '--local-provider', oss] : []),
+    ...(agent ? [
+      '-c', `mcp_servers.casa.command=${toml(process.execPath)}`,
+      '-c', `mcp_servers.casa.args=${toml([MCP_SERVER, agent.root, agent.network ? '1' : '0', agent.allowCommands ? '1' : '0'])}`,
+      '-c', 'mcp_servers.casa.default_tools_approval_mode="approve"',
+      '-c', 'mcp_servers.casa.startup_timeout_sec=30',
+      '-c', 'mcp_servers.casa.tool_timeout_sec=900'
+    ] : []),
     ...(model ? ['-m', model] : []),
     ...images.flatMap(file => ['-i', file]),
-    '-C', WORK_DIR, '-'
+    '-C', workDir, '-'
   ];
 
   const script = codexScript();
   const isJs = script.endsWith('.js');
   const child = spawn(isJs ? process.execPath : script, isJs ? [script, ...args] : args, {
-    cwd: WORK_DIR, env: codexEnv(), stdio: ['pipe', 'pipe', 'pipe']
+    cwd: workDir, env: codexEnv(), stdio: ['pipe', 'pipe', 'pipe']
   });
   const onAbort = () => child.kill('SIGTERM');
   signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => child.kill('SIGTERM'), TIMEOUT_MS);
-  child.stdin.end(buildPrompt(messages));
+  const timer = setTimeout(() => child.kill('SIGTERM'), agent ? TIMEOUT_MS * 4 : TIMEOUT_MS);
+  child.stdin.end(buildPrompt(messages, { agent: Boolean(agent) }));
   onEvent({ type: 'model', model });
 
   let buffer = '';
@@ -222,8 +244,35 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
   let stderr = '';
   child.stderr.on('data', d => { stderr += d; });
 
+  let wroteText = false;
   const handle = event => {
     const item = event.item || {};
+    if (agent && item.type === 'mcp_tool_call' && (event.type === 'item.started' || event.type === 'item.completed')) {
+      const content = item.result?.content || [];
+      const text = content.map(c => c.text || '').join('\n');
+      const structured = item.result?.structured_content || item.result?.structuredContent || {};
+      const failed = event.type === 'item.completed' && (item.status === 'failed' || item.error || item.result?.is_error || /^ERRO:/.test(text));
+      const step = {
+        id: item.id, name: item.tool, args: displayArgs(item.tool, item.arguments || {}),
+        status: event.type === 'item.started' ? 'running' : failed ? 'error' : 'done',
+        summary: structured.summary || (failed ? `${item.tool}: ${(item.error?.message || text).replace(/^ERRO:\s*/, '').slice(0, 200)}` : item.tool),
+        ...(item.tool === 'run_command' && event.type === 'item.completed' ? { stdout: text.slice(-4000) } : {}),
+        ...(failed ? { error: item.error?.message || text.replace(/^ERRO:\s*/, '') } : {})
+      };
+      onEvent({ type: 'tool', step });
+      if (event.type === 'item.completed') {
+        steps.push(step);
+        if (structured.changed?.length || item.tool === 'run_command') onEvent({ type: 'files' });
+      }
+      return;
+    }
+    if (agent && event.type === 'item.completed' && item.type === 'agent_message' && item.text) {
+      // No modo Agente, cada mensagem do ChatGPT entre as ferramentas faz parte da resposta.
+      onEvent({ type: 'text', delta: `${wroteText ? '\n\n' : ''}${item.text}` });
+      wroteText = true;
+      pending = null;
+      return;
+    }
     if (event.type === 'item.completed' && item.type === 'agent_message' && item.text) {
       // Mensagens intermediárias ("vou verificar…") viram raciocínio; a última é a resposta.
       if (pending) onEvent({ type: 'reasoning', delta: `${pending}\n\n` });
@@ -258,11 +307,12 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
   fs.rmSync(tmp, { recursive: true, force: true });
 
   if (pending) onEvent({ type: 'text', delta: pending });
-  if (signal?.aborted) return;
-  if (!pending) {
+  if (signal?.aborted) return { steps };
+  if (!pending && !wroteText) {
     const reason = failure || stderr.trim().split('\n').filter(l => !/^WARNING|^- /.test(l)).at(-1) || 'sem resposta';
     if (/usage limit|rate limit|quota/i.test(reason)) throw new Error(`ChatGPT: limite de uso da sua assinatura atingido. ${reason}`);
     if (/log ?in|auth|401|unauthorized/i.test(reason)) { statusCache = { at: 0, value: null }; throw new Error(`ChatGPT: é preciso entrar de novo com sua conta. ${reason}`); }
     throw new Error(`ChatGPT: ${reason}`);
   }
+  return { steps };
 }

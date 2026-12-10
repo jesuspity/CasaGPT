@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Clipboard, Download, File, FileImage, FileText,
   Menu, MessageSquare, Moon, MoreHorizontal, Paperclip, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw,
-  Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap, LogOut, Code2, FileSpreadsheet, FileArchive, Presentation, FileCode
+  Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap, LogOut, Code2, FileSpreadsheet, FileArchive, Presentation, FileCode,
+  Bot, FolderOpen
 } from 'lucide-react';
+import { ToolSteps, WorkspacePanel } from './AgentUI.jsx';
 import MarkdownMessage from './MarkdownMessage.jsx';
 import { extractCodeBlocks } from './codefiles.js';
 import ModelPicker from './ModelPicker.jsx';
@@ -80,6 +82,29 @@ function DownloadMenu({ chatId, messageId, text, texts, compact }) {
   );
 }
 
+const MODES = [
+  { id: 'chat', label: 'Chat', icon: MessageSquare, title: 'Conversa normal' },
+  { id: 'code', label: 'Programador', icon: Code2, title: 'Respostas com código completo, um arquivo por bloco, prontos para baixar' },
+  { id: 'agent', label: 'Agente', icon: Bot, title: 'A IA cria, lê, edita e apaga arquivos e executa programas numa pasta de trabalho desta conversa' }
+];
+
+const PLACEHOLDERS = {
+  chat: 'Envie uma mensagem…',
+  code: 'Descreva o programa ou o código que você quer…',
+  agent: 'Peça uma tarefa: criar e testar um programa, organizar planilhas, gerar documentos…'
+};
+
+function ModeSwitch({ mode, onChange, allowAgent, disabled }) {
+  return (
+    <div className="mode-switch" role="radiogroup" aria-label="Modo">
+      {MODES.filter(m => m.id !== 'agent' || allowAgent).map(({ id, label, icon: Icon, title }) => (
+        <button key={id} role="radio" aria-checked={mode === id} className={`mode-option ${id} ${mode === id ? 'active' : ''}`}
+          onClick={() => onChange(id)} disabled={disabled} title={title}><Icon size={14} /><span>{label}</span></button>
+      ))}
+    </div>
+  );
+}
+
 function Reasoning({ text, live }) {
   const [open, setOpen] = useState(false);
   if (!text) return null;
@@ -103,7 +128,9 @@ export default function App() {
   const [selectedModel, setSelectedModel] = useState(() => storage('casa-gpt-model', ''));
   const [favorites, setFavorites] = useState([]);
   const [streaming, setStreaming] = useState(null); // { text, reasoning, servedBy, status }
-  const [codeMode, setCodeMode] = useState(false);
+  const [mode, setMode] = useState('chat');
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [filesVersion, setFilesVersion] = useState(0);
   const [search, setSearch] = useState('');
   const [theme, setTheme] = useState(() => storage('casa-gpt-theme', 'dark'));
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -266,7 +293,8 @@ export default function App() {
     setDraft('');
     setAttachments([]);
     setEditing(null);
-    setCodeMode(false);
+    setMode(m => (m === 'agent' && user?.agent ? 'agent' : 'chat'));
+    setWorkspaceOpen(false);
     setSidebarOpen(false);
     setTimeout(() => textareaRef.current?.focus(), 0);
   }
@@ -279,7 +307,10 @@ export default function App() {
       const { chat } = await api(`/chats/${id}`);
       setActiveId(id);
       setMessages(chat.messages || []);
-      setCodeMode(chat.mode === 'code');
+      const chatMode = chat.mode === 'agent' && !user?.agent ? 'chat' : (chat.mode || 'chat');
+      setMode(chatMode);
+      setWorkspaceOpen(chatMode === 'agent' && window.innerWidth > 1100);
+      setFilesVersion(v => v + 1);
       stickToBottom.current = true;
       if (chat.model && modelInfo(chat.model)) setSelectedModel(chat.model);
     } catch (error) {
@@ -302,7 +333,7 @@ export default function App() {
   async function runStream(chatId, form) {
     const controller = new AbortController();
     abortRef.current = controller;
-    setStreaming({ text: '', reasoning: '' });
+    setStreaming({ text: '', reasoning: '', steps: [] });
     stickToBottom.current = true;
     let finalMessage = null;
     try {
@@ -322,6 +353,17 @@ export default function App() {
             setStreaming(s => s && ({ ...s, reasoning: s.reasoning + event.delta }));
           } else if (event.type === 'status') {
             setStreaming(s => s && ({ ...s, status: event.status }));
+          } else if (event.type === 'tool') {
+            setStreaming(s => {
+              if (!s) return s;
+              const steps = [...s.steps];
+              const index = steps.findIndex(x => x.id === event.step.id);
+              if (index >= 0) steps[index] = event.step; else steps.push(event.step);
+              return { ...s, steps };
+            });
+          } else if (event.type === 'files') {
+            setFilesVersion(v => v + 1);
+            if (window.innerWidth > 1100) setWorkspaceOpen(true);
           } else if (event.type === 'model') {
             setStreaming(s => s && ({ ...s, servedBy: event.model }));
           } else if (event.type === 'done') {
@@ -344,6 +386,7 @@ export default function App() {
     }
     abortRef.current = null;
     setStreaming(null);
+    setFilesVersion(v => v + 1);
     refreshChats();
   }
 
@@ -362,7 +405,7 @@ export default function App() {
     const form = new FormData();
     form.append('text', text);
     form.append('model', selectedModel);
-    form.append('mode', codeMode ? 'code' : 'chat');
+    form.append('mode', mode);
     attachments.forEach(file => form.append('files', file));
     setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: attachments.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
     setDraft('');
@@ -379,7 +422,7 @@ export default function App() {
     });
     const form = new FormData();
     form.append('model', selectedModel);
-    form.append('mode', codeMode ? 'code' : 'chat');
+    form.append('mode', mode);
     form.append('regenerate', '1');
     await runStream(activeId, form);
   }
@@ -534,6 +577,9 @@ export default function App() {
           </div>
           <div className="topbar-title">{activeChat?.title || (activeId ? 'Conversa' : '')}</div>
           <div className="topbar-right">
+            {activeId && user.agent && (mode === 'agent' || workspaceOpen) && (
+              <button className={`icon-button ws-toggle ${workspaceOpen ? 'active' : ''}`} onClick={() => setWorkspaceOpen(o => !o)} title="Arquivos da pasta de trabalho"><FolderOpen size={17} /></button>
+            )}
             {activeId && <DownloadMenu compact chatId={activeId} texts={messages.filter(m => m.role === 'assistant').map(m => m.text || '')} />}
             <button className="icon-button" onClick={newChat} title="Nova conversa"><Plus size={18} /></button>
             {user.admin && <button className="icon-button" onClick={() => openSettings()} title="Configurações (⌘ ,)"><Settings2 size={17} /></button>}
@@ -550,7 +596,9 @@ export default function App() {
               <div className="suggestion-grid">
                 <button onClick={() => setDraft('Explique este assunto de forma didática, com exemplos práticos: ')}><span className="suggestion-icon violet"><Zap size={17} /></span><span><strong>Aprender algo novo</strong><small>Explicações e exemplos didáticos</small></span></button>
                 <button onClick={() => setDraft('Analise este documento e apresente os principais pontos, riscos e conclusões.')}><span className="suggestion-icon blue"><FileText size={17} /></span><span><strong>Analisar documentos</strong><small>PDF, Word, Excel, LibreOffice e imagens</small></span></button>
-                <button onClick={() => { setCodeMode(true); setDraft('Crie um programa completo que '); }}><span className="suggestion-icon amber"><Code2 size={17} /></span><span><strong>Criar um programa</strong><small>Código completo para baixar em .zip</small></span></button>
+                {user.agent
+                  ? <button onClick={() => { setMode('agent'); setDraft('Crie e teste um programa que '); }}><span className="suggestion-icon amber"><Bot size={17} /></span><span><strong>Criar e testar um programa</strong><small>Modo Agente: cria os arquivos, executa e corrige</small></span></button>
+                  : <button onClick={() => { setMode('code'); setDraft('Crie um programa completo que '); }}><span className="suggestion-icon amber"><Code2 size={17} /></span><span><strong>Criar um programa</strong><small>Código completo para baixar em .zip</small></span></button>}
                 <button onClick={() => setDraft('Revise o texto abaixo, mantendo o sentido e melhorando a clareza:\n\n')}><span className="suggestion-icon green"><Pencil size={17} /></span><span><strong>Escrever e revisar</strong><small>Textos, e-mails e apresentações</small></span></button>
               </div>
             </div>
@@ -568,6 +616,7 @@ export default function App() {
                         {message.createdAt && <span>{formatTime(message.createdAt)}</span>}
                       </div>
                       {message.reasoning && <Reasoning text={message.reasoning} />}
+                      {message.steps?.length > 0 && <ToolSteps steps={message.steps} />}
                       {editing === message.id ? (
                         <div className="edit-box">
                           <textarea autoFocus value={editValue} onChange={e => setEditValue(e.target.value)} rows={Math.min(10, editValue.split('\n').length + 1)} />
@@ -603,8 +652,10 @@ export default function App() {
                   <div className="message-avatar assistant-avatar"><Sparkles size={16} /></div>
                   <div className="message-content">
                     <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}</span><span>gerando…</span></div>
-                    <Reasoning text={streaming.reasoning} live={!streaming.text} />
-                    {streaming.text ? <MarkdownMessage content={streaming.text} /> : <div className="thinking-label"><span className="thinking-pulse" /> {streaming.status || (streaming.reasoning ? 'Raciocinando…' : 'Pensando…')}</div>}
+                    <Reasoning text={streaming.reasoning} live={!streaming.text && !streaming.steps.length} />
+                    <ToolSteps steps={streaming.steps} live />
+                    {streaming.text && <MarkdownMessage content={streaming.text} />}
+                    {(!streaming.text || streaming.status) && <div className="thinking-label"><span className="thinking-pulse" /> {streaming.status || (streaming.steps.some(st => st.status === 'running') ? 'Trabalhando na pasta…' : streaming.steps.length ? 'Analisando o resultado…' : streaming.reasoning ? 'Raciocinando…' : 'Pensando…')}</div>}
                   </div>
                 </article>
               )}
@@ -634,15 +685,14 @@ export default function App() {
               onChange={e => setDraft(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage(); } }}
               onPaste={e => { const files = Array.from(e.clipboardData?.files || []); if (files.length) { e.preventDefault(); addFiles(files); } }}
-              placeholder={dragging ? 'Solte os arquivos aqui…' : (codeMode ? 'Descreva o programa ou o código que você quer…' : 'Envie uma mensagem…')}
+              placeholder={dragging ? 'Solte os arquivos aqui…' : PLACEHOLDERS[mode]}
               rows={1}
             />
             <div className="composer-toolbar">
               <div className="composer-tools">
                 <input ref={fileInputRef} type="file" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
                 <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= MAX_FILES || sending} title={`Anexar até ${MAX_FILES} arquivos: ${ACCEPT_HINT}`}><Paperclip size={17} /><span>Anexar</span></button>
-                <button className={`composer-tool code-toggle ${codeMode ? 'active' : ''}`} onClick={() => setCodeMode(v => !v)} aria-pressed={codeMode}
-                  title={codeMode ? 'Modo programador ligado: respostas com código completo, um arquivo por bloco, prontos para baixar' : 'Ligar o modo programador (código completo e projetos para baixar)'}><Code2 size={17} /><span>Programador</span></button>
+                <ModeSwitch mode={mode} onChange={next => { setMode(next); if (next === 'agent' && activeId && window.innerWidth > 1100) setWorkspaceOpen(true); }} allowAgent={user.agent} disabled={sending} />
                 <span className="composer-divider" />
                 <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
                   onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />
@@ -659,6 +709,9 @@ export default function App() {
         </footer>
       </main>
 
+      {workspaceOpen && activeId && user.agent && (
+        <WorkspacePanel chatId={activeId} version={filesVersion} busy={sending && mode === 'agent'} notify={notify} onClose={() => setWorkspaceOpen(false)} />
+      )}
       {settingsOpen && <SettingsModal status={status} models={status.models} notify={notify} onClose={() => setSettingsOpen(false)} onSaved={() => refreshStatus(true)} />}
       {dragging && <div className="drop-overlay"><Paperclip size={28} /> Solte para anexar</div>}
       {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
