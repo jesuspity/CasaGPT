@@ -1,0 +1,243 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle, Check, ChevronDown, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle,
+  Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X
+} from 'lucide-react';
+import { api } from './api.js';
+
+function ProviderCard({ provider, statusInfo, keyRefs, onChange, onRemove, preset }) {
+  const [expanded, setExpanded] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState(null);
+  const keyMode = provider.apiKey && provider.apiKey !== '' ? 'manual' : 'ref';
+
+  async function runTest() {
+    setTesting(true);
+    setTest(null);
+    try {
+      setTest(await api('/providers/test', { method: 'POST', json: provider }));
+    } catch (error) {
+      setTest({ ok: false, error: error.message });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const statusLabel = !provider.enabled
+    ? <span className="pill muted">Desativado</span>
+    : statusInfo
+      ? statusInfo.ok
+        ? <span className="pill ok">{statusInfo.count} modelos</span>
+        : <span className="pill err" title={statusInfo.error}>Erro</span>
+      : <span className="pill muted">Não verificado</span>;
+
+  return (
+    <div className={`provider-card ${provider.enabled ? 'enabled' : ''}`}>
+      <div className="provider-head">
+        <button className="provider-expand" onClick={() => setExpanded(e => !e)} aria-label="Detalhes">
+          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        </button>
+        <div className="provider-title" onClick={() => setExpanded(e => !e)}>
+          <strong>{provider.name}</strong>
+          <small>{provider.keySource === 'apis.json' && !provider.hasOwnKey ? `chave de apis.json (${provider.keyRef}) ${provider.keyPreview}` : provider.hasOwnKey || keyMode === 'manual' ? `chave manual ${provider.keyPreview || ''}` : (/127\.0\.0\.1|localhost/.test(provider.baseURL) ? 'local, sem chave' : 'sem chave')}</small>
+        </div>
+        {statusLabel}
+        <label className="switch" title={provider.enabled ? 'Desativar' : 'Ativar'}>
+          <input type="checkbox" checked={provider.enabled} onChange={e => onChange({ enabled: e.target.checked })} />
+          <span />
+        </label>
+      </div>
+      {provider.enabled && statusInfo && !statusInfo.ok && <div className="provider-error"><AlertCircle size={13} /> {statusInfo.error}</div>}
+      {expanded && (
+        <div className="provider-body">
+          {preset?.note && <div className="provider-note"><Info size={13} /> {preset.note}</div>}
+          <div className="field-row">
+            <label className="field"><span>Nome</span><input value={provider.name} onChange={e => onChange({ name: e.target.value })} /></label>
+            <label className="field"><span>ID interno</span><input value={provider.id} disabled /></label>
+          </div>
+          <label className="field"><span>URL base (compatível com OpenAI)</span><input value={provider.baseURL} onChange={e => onChange({ baseURL: e.target.value })} placeholder="https://api.exemplo.com/v1" /></label>
+          <div className="field">
+            <span>Chave de API</span>
+            <div className="key-mode">
+              <label><input type="radio" checked={keyMode === 'ref'} onChange={() => onChange({ apiKey: '' })} /> Ler do arquivo apis.json</label>
+              <label><input type="radio" checked={keyMode === 'manual'} onChange={() => onChange({ apiKey: provider.hasOwnKey ? '__keep__' : ' ' })} /> Digitar a chave</label>
+            </div>
+            {keyMode === 'ref' ? (
+              <select value={provider.keyRef} onChange={e => onChange({ keyRef: e.target.value })}>
+                <option value="">— sem chave —</option>
+                {keyRefs.map(ref => <option key={ref} value={ref}>{ref}</option>)}
+                {provider.keyRef && !keyRefs.includes(provider.keyRef) && <option value={provider.keyRef}>{provider.keyRef} (não encontrado)</option>}
+              </select>
+            ) : (
+              <input type="password" autoComplete="off" placeholder={provider.hasOwnKey ? 'Chave salva — digite para substituir' : 'Cole a chave aqui'}
+                value={provider.apiKey === '__keep__' ? '' : provider.apiKey.trim()}
+                onChange={e => onChange({ apiKey: e.target.value || (provider.hasOwnKey ? '__keep__' : ' ') })} />
+            )}
+          </div>
+          <div className="field-row">
+            <label className="field"><span>Filtrar modelos (palavras separadas por vírgula)</span><input value={provider.modelFilter} onChange={e => onChange({ modelFilter: e.target.value })} placeholder="ex.: gemini, llama" /></label>
+            <label className="field"><span>Modelos extras (IDs manuais)</span><input value={provider.extraModels} onChange={e => onChange({ extraModels: e.target.value })} placeholder="ex.: meu-modelo-1, outro" /></label>
+          </div>
+          <label className="check-line"><input type="checkbox" checked={provider.freeOnly} onChange={e => onChange({ freeOnly: e.target.checked })} /> Mostrar somente modelos gratuitos (quando o provedor informa preço, ex.: OpenRouter)</label>
+          <div className="provider-actions">
+            {preset?.docs && <a href={preset.docs} target="_blank" rel="noreferrer" className="link-button"><ExternalLink size={13} /> Obter chave</a>}
+            <button className="danger-link" onClick={onRemove}><Trash2 size={13} /> Remover</button>
+            <span className="spacer" />
+            <button className="secondary-button" onClick={runTest} disabled={testing}>{testing ? <LoaderCircle size={14} className="spin" /> : <Plug size={14} />} Testar conexão</button>
+          </div>
+          {test && (
+            <div className={`test-result ${test.ok ? 'ok' : 'err'}`}>
+              {test.ok
+                ? <><Check size={13} /> Conectado em {test.ms} ms · {test.count} modelos{test.sample?.length ? `: ${test.sample.join(', ')}${test.count > test.sample.length ? '…' : ''}` : ''}</>
+                : <><AlertCircle size={13} /> {test.error}</>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function SettingsModal({ onClose, onSaved, status, notify, models }) {
+  const [tab, setTab] = useState('providers');
+  const [settings, setSettings] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [adding, setAdding] = useState('');
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    api('/settings').then(setSettings).catch(error => notify(error.message));
+  }, [notify]);
+
+  const statusById = useMemo(() => Object.fromEntries((status.providers || []).map(p => [p.id, p])), [status.providers]);
+
+  function patch(next) {
+    setSettings(s => ({ ...s, ...next }));
+    setDirty(true);
+  }
+
+  function patchProvider(id, next) {
+    setSettings(s => ({ ...s, providers: s.providers.map(p => p.id === id ? { ...p, ...next } : p) }));
+    setDirty(true);
+  }
+
+  function addProvider() {
+    if (!adding) return;
+    const preset = settings.presets.find(p => p.id === adding);
+    let id = preset ? preset.id : 'custom';
+    let n = 2;
+    while (settings.providers.some(p => p.id === id)) id = `${preset ? preset.id : 'custom'}-${n++}`;
+    const provider = {
+      id, name: preset ? preset.name : 'Provedor personalizado', baseURL: preset?.baseURL || 'https://', apiKey: preset?.keyRef ? '' : ' ',
+      keyRef: preset?.keyRef || '', enabled: true, freeOnly: Boolean(preset?.freeOnly), modelFilter: '', extraModels: '', headers: preset?.headers || {}
+    };
+    patch({ providers: [...settings.providers, provider] });
+    setAdding('');
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      const body = {
+        apisFile: settings.apisFile,
+        systemPrompt: settings.systemPrompt,
+        temperature: settings.temperature,
+        maxTokens: settings.maxTokens,
+        historyLimit: settings.historyLimit,
+        defaultModel: settings.defaultModel,
+        providers: settings.providers.map(p => ({ ...p, apiKey: p.apiKey === '__keep__' ? '__keep__' : String(p.apiKey || '').trim() }))
+      };
+      const saved = await api('/settings', { method: 'PUT', json: body });
+      setSettings(saved);
+      setDirty(false);
+      notify('Configurações salvas.');
+      await onSaved();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function close() {
+    if (dirty && !window.confirm('Há alterações não salvas. Fechar mesmo assim?')) return;
+    onClose();
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
+      <div className="settings-modal">
+        <div className="settings-header">
+          <div className="modal-icon"><Settings2 size={18} /></div>
+          <div><h2>Configurações</h2><small>Provedores de IA, chaves e comportamento do assistente</small></div>
+          <button className="icon-button" onClick={close} aria-label="Fechar"><X size={18} /></button>
+        </div>
+        <div className="settings-tabs">
+          <button className={tab === 'providers' ? 'active' : ''} onClick={() => setTab('providers')}><KeyRound size={14} /> Provedores</button>
+          <button className={tab === 'general' ? 'active' : ''} onClick={() => setTab('general')}><SlidersHorizontal size={14} /> Geral</button>
+          <button className={tab === 'about' ? 'active' : ''} onClick={() => setTab('about')}><Info size={14} /> Sobre</button>
+        </div>
+        <div className="settings-body">
+          {!settings ? <div className="settings-loading"><LoaderCircle size={18} className="spin" /> Carregando…</div> : tab === 'providers' ? (
+            <>
+              <div className={`apis-file-banner ${settings.apisFileFound ? 'ok' : 'err'}`}>
+                {settings.apisFileFound ? <Check size={14} /> : <AlertCircle size={14} />}
+                <span>{settings.apisFileFound ? 'Arquivo de chaves encontrado' : 'Arquivo de chaves não encontrado'}: <code>{settings.apisFile}</code></span>
+                <button className="link-button" onClick={() => setTab('general')}>Alterar</button>
+              </div>
+              <div className="provider-list">
+                {settings.providers.map(provider => (
+                  <ProviderCard key={provider.id} provider={provider} statusInfo={statusById[provider.id]} keyRefs={settings.apisFileKeys}
+                    preset={settings.presets.find(p => p.id === provider.id.replace(/-\d+$/, ''))}
+                    onChange={next => patchProvider(provider.id, next)}
+                    onRemove={() => { if (window.confirm(`Remover ${provider.name}?`)) patch({ providers: settings.providers.filter(p => p.id !== provider.id) }); }} />
+                ))}
+              </div>
+              <div className="add-provider">
+                <select value={adding} onChange={e => setAdding(e.target.value)}>
+                  <option value="">Adicionar provedor…</option>
+                  {settings.presets.filter(p => !settings.providers.some(x => x.id === p.id)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  <option value="__custom">Personalizado (qualquer API compatível com OpenAI)</option>
+                </select>
+                <button className="secondary-button" onClick={addProvider} disabled={!adding}><Plus size={14} /> Adicionar</button>
+              </div>
+            </>
+          ) : tab === 'general' ? (
+            <div className="general-form">
+              <label className="field"><span>Arquivo de chaves (apis.json)</span><input value={settings.apisFile} onChange={e => patch({ apisFile: e.target.value })} /><small>Caminho completo do JSON com suas chaves. Os provedores leem a chave por referência, ex.: <code>openrouter.api_key</code>. As chaves nunca são enviadas ao navegador.</small></label>
+              <label className="field"><span>Modelo padrão para novas conversas</span>
+                <select value={settings.defaultModel} onChange={e => patch({ defaultModel: e.target.value })}>
+                  <option value="">— último usado —</option>
+                  {models.map(m => <option key={m.key} value={m.key}>{m.providerName} · {m.name}</option>)}
+                </select>
+              </label>
+              <label className="field"><span>Instruções do sistema (prompt)</span><textarea rows={6} value={settings.systemPrompt} onChange={e => patch({ systemPrompt: e.target.value })} /></label>
+              <div className="field-row three">
+                <label className="field"><span>Temperatura: {Number(settings.temperature).toFixed(1)}</span><input type="range" min="0" max="2" step="0.1" value={settings.temperature} onChange={e => patch({ temperature: Number(e.target.value) })} /></label>
+                <label className="field"><span>Máx. tokens na resposta (0 = automático)</span><input type="number" min="0" value={settings.maxTokens} onChange={e => patch({ maxTokens: e.target.value })} /></label>
+                <label className="field"><span>Mensagens de histórico enviadas</span><input type="number" min="2" max="200" value={settings.historyLimit} onChange={e => patch({ historyLimit: e.target.value })} /></label>
+              </div>
+            </div>
+          ) : (
+            <div className="about">
+              <h3>Casa GPT {status.version}</h3>
+              <p>Interface local de chat que conversa diretamente com provedores de IA compatíveis com a API da OpenAI. Conversas, anexos e configurações ficam na pasta <code>data/</code> do projeto, no seu computador.</p>
+              <ul>
+                <li><strong>FreeLLM API</strong> — roteador local gratuito (precisa estar aberto).</li>
+                <li><strong>OpenRouter</strong>, <strong>Groq</strong>, <strong>Google AI Studio</strong>, <strong>FreeModel</strong> — serviços em nuvem com chave.</li>
+                <li><strong>Ollama</strong> — modelos rodando localmente.</li>
+                <li>OpenAI, Anthropic, DeepSeek, Mistral, Cerebras, Together, xAI ou qualquer endpoint compatível — adicione em Provedores.</li>
+              </ul>
+              <p className="muted">O uso de cada provedor segue as regras, limites e eventuais custos do próprio serviço.</p>
+            </div>
+          )}
+        </div>
+        <div className="settings-footer">
+          <span className="muted">{dirty ? 'Alterações não salvas' : 'Tudo salvo'}</span>
+          <button className="secondary-button" onClick={close}>Fechar</button>
+          <button className="primary-button" onClick={save} disabled={saving || !dirty}>{saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} Salvar</button>
+        </div>
+      </div>
+    </div>
+  );
+}

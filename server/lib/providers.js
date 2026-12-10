@@ -1,0 +1,167 @@
+import { getSettings, resolveKey } from './settings.js';
+
+const MODEL_CACHE_MS = 10 * 60 * 1000;
+const modelCache = new Map();
+
+// Modelos que não são de conversa (áudio, imagem, embeddings etc.).
+const NON_CHAT = /(embed|whisper|tts|orpheus|playai|transcribe|audio|imagen|veo|image-generation|-image|dall-e|moderation|guard|rerank|lyria|\baqa\b|computer-use|native-audio|-live|realtime|robotics|banana|sora|search-preview)/i;
+
+function headersFor(provider, settings) {
+  const key = resolveKey(provider, settings);
+  return {
+    'Content-Type': 'application/json',
+    ...(key ? { Authorization: `Bearer ${key}` } : {}),
+    ...(provider.id === 'anthropic' && key ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : {}),
+    ...(provider.headers || {})
+  };
+}
+
+function isFree(model) {
+  if (String(model.id).endsWith(':free')) return true;
+  const pricing = model.pricing;
+  return Boolean(pricing && Number(pricing.prompt) === 0 && Number(pricing.completion) === 0);
+}
+
+function normalizeModels(provider, payload) {
+  const list = Array.isArray(payload) ? payload : (payload?.data || payload?.models || []);
+  const filters = String(provider.modelFilter || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  let models = list
+    .map(m => ({
+      raw: m,
+      id: String(m.id || m.name || '').replace(/^models\//, ''),
+      name: m.name || m.display_name || m.displayName || m.id,
+      context: m.context_length || m.context_window || m.inputTokenLimit || null,
+      available: m.available !== false,
+      vision: Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities.includes('image') : undefined
+    }))
+    .filter(m => m.id && m.available && !NON_CHAT.test(m.id));
+  if (provider.freeOnly) models = models.filter(m => isFree(m.raw));
+  if (filters.length) models = models.filter(m => filters.some(f => m.id.toLowerCase().includes(f) || String(m.name).toLowerCase().includes(f)));
+  const extra = String(provider.extraModels || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+  for (const id of extra) if (!models.some(m => m.id === id)) models.push({ id, name: id, context: null, manual: true });
+  return models
+    .map(({ raw, ...rest }) => ({
+      ...rest,
+      name: String(rest.name || rest.id).replace(/^models\//, ''),
+      providerID: provider.id,
+      providerName: provider.name,
+      key: `${provider.id}::${rest.id}`,
+      free: provider.id === 'openrouter' ? isFree(raw || {}) : undefined
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function listProviderModels(provider, { force = false } = {}) {
+  const settings = getSettings();
+  const cacheKey = JSON.stringify([provider.id, provider.baseURL, provider.freeOnly, provider.modelFilter, provider.extraModels, Boolean(resolveKey(provider, settings))]);
+  const cached = modelCache.get(provider.id);
+  if (!force && cached && cached.key === cacheKey && Date.now() - cached.at < MODEL_CACHE_MS) return cached.value;
+
+  const started = Date.now();
+  let value;
+  try {
+    const needsKey = !/127\.0\.0\.1|localhost/.test(provider.baseURL);
+    if (needsKey && !resolveKey(provider, settings)) throw new Error('Sem chave de API configurada.');
+    const response = await fetch(`${provider.baseURL}/models`, { headers: headersFor(provider, settings), signal: AbortSignal.timeout(12000) });
+    const text = await response.text();
+    if (!response.ok) throw new Error(extractError(text) || `HTTP ${response.status}`);
+    value = { ok: true, models: normalizeModels(provider, JSON.parse(text)), ms: Date.now() - started };
+  } catch (error) {
+    const reason = error.cause?.code === 'ECONNREFUSED' ? 'Serviço não está rodando neste endereço.' : (error.name === 'TimeoutError' ? 'Tempo de resposta esgotado.' : error.message);
+    // Mesmo sem listagem, os modelos manuais continuam disponíveis.
+    const manual = normalizeModels(provider, []);
+    value = { ok: false, error: reason, models: manual, ms: Date.now() - started };
+  }
+  modelCache.set(provider.id, { key: cacheKey, at: Date.now(), value });
+  return value;
+}
+
+export function clearModelCache() {
+  modelCache.clear();
+}
+
+export async function listAllModels({ force = false } = {}) {
+  const settings = getSettings();
+  const enabled = settings.providers.filter(p => p.enabled);
+  const results = await Promise.all(enabled.map(async provider => ({ provider, result: await listProviderModels(provider, { force }) })));
+  return {
+    models: results.flatMap(r => r.result.models),
+    providers: results.map(({ provider, result }) => ({
+      id: provider.id, name: provider.name, ok: result.ok, error: result.error || null, count: result.models.length, ms: result.ms
+    }))
+  };
+}
+
+function extractError(text) {
+  try {
+    const json = JSON.parse(text);
+    const err = Array.isArray(json) ? json[0]?.error : json.error;
+    const message = typeof err === 'string' ? err : (err?.message || json.message || '');
+    const raw = err?.metadata?.raw ? ` (${String(err.metadata.raw).slice(0, 300)})` : '';
+    return message ? `${message}${raw}` : text.slice(0, 400);
+  } catch {
+    return String(text || '').slice(0, 400);
+  }
+}
+
+/**
+ * Envia a conversa ao provedor com streaming e chama onEvent para cada trecho.
+ * Eventos: { type: 'text' | 'reasoning', delta } e { type: 'usage', usage }.
+ */
+export async function streamChat({ provider, model, messages, signal, onEvent }) {
+  const settings = getSettings();
+  const body = { model, messages, stream: true };
+  if (settings.temperature !== undefined && settings.temperature !== null) body.temperature = Number(settings.temperature);
+  if (settings.maxTokens > 0) body.max_tokens = settings.maxTokens;
+
+  const response = await fetch(`${provider.baseURL}/chat/completions`, {
+    method: 'POST',
+    headers: headersFor(provider, settings),
+    body: JSON.stringify(body),
+    signal
+  });
+  if (!response.ok || !response.body) {
+    const text = await response.text().catch(() => '');
+    const error = new Error(`${provider.name}: ${extractError(text) || `HTTP ${response.status}`}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    // Alguns servidores ignoram stream:true e devolvem a resposta completa.
+    const json = await response.json();
+    const msg = json.choices?.[0]?.message || {};
+    if (msg.reasoning || msg.reasoning_content) onEvent({ type: 'reasoning', delta: msg.reasoning || msg.reasoning_content });
+    if (msg.content) onEvent({ type: 'text', delta: msg.content });
+    if (json.usage) onEvent({ type: 'usage', usage: json.usage });
+    if (json.model) onEvent({ type: 'model', model: json.model });
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let reportedModel = false;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let chunk;
+      try { chunk = JSON.parse(data); } catch { continue; }
+      if (chunk.error) throw new Error(`${provider.name}: ${chunk.error.message || JSON.stringify(chunk.error)}`);
+      if (!reportedModel && chunk.model) { onEvent({ type: 'model', model: chunk.model }); reportedModel = true; }
+      const delta = chunk.choices?.[0]?.delta || {};
+      const reasoning = delta.reasoning || delta.reasoning_content || delta.thinking;
+      if (typeof reasoning === 'string' && reasoning) onEvent({ type: 'reasoning', delta: reasoning });
+      if (typeof delta.content === 'string' && delta.content) onEvent({ type: 'text', delta: delta.content });
+      if (chunk.usage) onEvent({ type: 'usage', usage: chunk.usage });
+    }
+  }
+}

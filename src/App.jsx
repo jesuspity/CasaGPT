@@ -1,407 +1,351 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle, Archive, ArrowDown, ArrowUp, Check, ChevronDown, CircleHelp,
-  Clipboard, File, FileImage, FileText, LoaderCircle, Menu, MessageSquare,
-  Moon, MoreHorizontal, Paperclip, Pencil, Plus, Search, Send, Settings2,
-  Sparkles, Square, Sun, Trash2, X, Zap
+  AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Clipboard, Download, File, FileImage, FileText,
+  Menu, MessageSquare, Moon, MoreHorizontal, Paperclip, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw,
+  Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap
 } from 'lucide-react';
 import MarkdownMessage from './MarkdownMessage.jsx';
+import ModelPicker from './ModelPicker.jsx';
+import SettingsModal from './SettingsModal.jsx';
+import { api, streamPost, formatTime, prettySize, groupChats } from './api.js';
 
-const API = '/api';
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_FILES = 8;
 
-async function api(path, options = {}) {
-  const response = await fetch(`${API}${path}`, options);
-  const contentType = response.headers.get('content-type') || '';
-  const payload = contentType.includes('application/json') ? await response.json() : null;
-  if (!response.ok) throw new Error(payload?.error || payload?.message || `Erro HTTP ${response.status}`);
-  return payload;
+function storage(key, fallback) {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
 }
-
-function formatTime(value) {
-  if (!value) return '';
-  const date = typeof value === 'number' ? new Date(value < 1e12 ? value * 1000 : value) : new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+function store(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* ignore */ }
 }
 
 function fileIcon(file) {
   const mime = file.type || file.mime || '';
-  if (mime.startsWith('image/')) return <FileImage size={16} />;
-  if (mime.includes('pdf') || mime.startsWith('text/')) return <FileText size={16} />;
-  return <File size={16} />;
+  if (mime.startsWith('image/') || file.kind === 'image') return <FileImage size={15} />;
+  if (mime.includes('pdf') || mime.startsWith('text/') || file.kind === 'text' || file.kind === 'pdf') return <FileText size={15} />;
+  return <File size={15} />;
 }
 
-function prettySize(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function groupChats(chats) {
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const yesterdayStart = todayStart - 86400000;
-  const weekStart = todayStart - 7 * 86400000;
-  const groups = { Hoje: [], Ontem: [], 'Últimos 7 dias': [], Anteriores: [] };
-  chats.forEach(chat => {
-    const timestamp = Number(chat.updatedAt || chat.createdAt || 0);
-    const millis = timestamp < 1e12 ? timestamp * 1000 : timestamp;
-    if (millis >= todayStart) groups.Hoje.push(chat);
-    else if (millis >= yesterdayStart) groups.Ontem.push(chat);
-    else if (millis >= weekStart) groups['Últimos 7 dias'].push(chat);
-    else groups.Anteriores.push(chat);
-  });
-  return Object.entries(groups).filter(([, items]) => items.length);
+function Reasoning({ text, live }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  return (
+    <div className={`reasoning ${open ? 'open' : ''}`}>
+      <button onClick={() => setOpen(o => !o)}>
+        <Brain size={13} /> {live ? 'Raciocinando…' : 'Raciocínio do modelo'} {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+      {open && <div className="reasoning-text">{text}</div>}
+    </div>
+  );
 }
 
 export default function App() {
-  const [status, setStatus] = useState({ loading: true, ok: false, authenticated: false, models: [] });
+  const [status, setStatus] = useState({ loading: true, models: [], providers: [], favorites: [] });
   const [chats, setChats] = useState([]);
-  const [activeChat, setActiveChat] = useState(null);
+  const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState([]);
-  const [selectedModel, setSelectedModel] = useState('');
-  const [sending, setSending] = useState(false);
-  const [streamText, setStreamText] = useState('');
+  const [selectedModel, setSelectedModel] = useState(() => storage('casa-gpt-model', ''));
+  const [favorites, setFavorites] = useState([]);
+  const [streaming, setStreaming] = useState(null); // { text, reasoning, servedBy }
   const [search, setSearch] = useState('');
-  const [theme, setTheme] = useState(() => localStorage.getItem('casa-gpt-theme') || 'dark');
+  const [theme, setTheme] = useState(() => storage('casa-gpt-theme', 'dark'));
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [menuChat, setMenuChat] = useState(null);
-  const [renamingChat, setRenamingChat] = useState(null);
+  const [renaming, setRenaming] = useState(null);
   const [renameValue, setRenameValue] = useState('');
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [editValue, setEditValue] = useState('');
+  const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
-  const messagesEndRef = useRef(null);
-  const eventSourceRef = useRef(null);
-  const sendingRef = useRef(false);
-  const activeChatRef = useRef(null);
+  const scrollRef = useRef(null);
+  const abortRef = useRef(null);
+  const stickToBottom = useRef(true);
+  const toastTimer = useRef(null);
+
+  const sending = streaming !== null;
+  const activeChat = chats.find(c => c.id === activeId);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('casa-gpt-theme', theme);
+    store('casa-gpt-theme', theme);
   }, [theme]);
 
-  const notify = useCallback((message) => {
+  useEffect(() => { if (selectedModel) store('casa-gpt-model', selectedModel); }, [selectedModel]);
+
+  const notify = useCallback(message => {
     setToast(message);
-    window.setTimeout(() => setToast(''), 3600);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 4000);
   }, []);
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatus = useCallback(async (force = false) => {
+    setStatus(s => ({ ...s, loading: true }));
     try {
-      const data = await api('/status');
+      const data = await api(`/status${force ? '?force=1' : ''}`);
       setStatus({ ...data, loading: false });
-      const selectedStillAvailable = data.models?.some(model => `${model.providerID}/${model.id}` === selectedModel);
-      if (data.models?.length && (!selectedModel || !selectedStillAvailable)) {
-        const defaultModel = data.models.find(model => `${model.providerID}/${model.id}` === data.defaultModel);
-        const first = defaultModel || data.models[0];
-        setSelectedModel(`${first.providerID}/${first.id}`);
-      } else if (!data.models?.length && selectedModel) {
-        setSelectedModel('');
-      }
-      return data;
+      setFavorites(data.favorites || []);
+      setSelectedModel(current => {
+        if (data.models.some(m => m.key === current)) return current;
+        const preferred = [data.defaultModel, 'freellmapi::auto', 'openrouter::openrouter/free', 'groq::openai/gpt-oss-120b'];
+        return preferred.map(key => data.models.find(m => m.key === key)).find(Boolean)?.key || data.models[0]?.key || current;
+      });
     } catch (error) {
-      setStatus({ loading: false, ok: false, authenticated: false, models: [], message: error.message });
-      return null;
+      setStatus(s => ({ ...s, loading: false, error: error.message }));
     }
-  }, [selectedModel]);
+  }, []);
 
   const refreshChats = useCallback(async () => {
     try {
       const data = await api('/chats');
       setChats(data.chats || []);
-      return data.chats || [];
     } catch (error) {
-      if (!String(error.message).includes('OpenCode')) notify(error.message);
-      return [];
+      notify(error.message);
     }
   }, [notify]);
 
-  const loadMessages = useCallback(async (chatID) => {
-    if (!chatID) return [];
-    const data = await api(`/chats/${encodeURIComponent(chatID)}/messages`);
-    const loaded = data.messages || [];
-    setMessages(loaded);
-    return loaded;
-  }, []);
+  useEffect(() => { refreshStatus(); refreshChats(); }, [refreshStatus, refreshChats]);
 
+  // Atalhos: ⌘/Ctrl+K nova conversa, ⌘/Ctrl+, configurações.
   useEffect(() => {
-    refreshStatus();
-    refreshChats();
-  }, []);
-
-  useEffect(() => {
-    activeChatRef.current = activeChat;
-  }, [activeChat]);
-
-  useEffect(() => {
-    sendingRef.current = sending;
-  }, [sending]);
-
-  useEffect(() => {
-    const events = new EventSource(`${API}/events`);
-    eventSourceRef.current = events;
-    events.onmessage = (messageEvent) => {
-      try {
-        const event = JSON.parse(messageEvent.data);
-        const type = event.type || event.event || '';
-        const data = event.data || event.properties || event;
-        const sessionID = data.sessionID || data.session?.id || data.sessionId || event.sessionID;
-        if (sessionID && sessionID !== activeChatRef.current) return;
-
-        if (type === 'session.text.delta') {
-          const delta = data.delta || data.textDelta || data.text || data.content || '';
-          if (typeof delta === 'string' && delta) setStreamText(previous => previous + delta);
-        }
-        if (type === 'session.execution.succeeded' || type === 'session.execution.failed' || type === 'session.execution.interrupted' || type === 'session.idle') {
-          const chatID = sessionID || activeChatRef.current;
-          if (chatID) {
-            loadMessages(chatID).catch(() => {});
-            refreshChats();
-          }
-          setSending(false);
-        }
-      } catch {
-        // Eventos desconhecidos são ignorados; o polling de mensagens continua funcionando.
-      }
+    const onKey = event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); newChat(); }
+      if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); setSettingsOpen(true); }
     };
-    events.onerror = () => {
-      // EventSource tenta reconectar automaticamente.
-    };
-    return () => events.close();
-  }, [loadMessages, refreshChats]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Fecha o menu de contexto ao clicar fora.
+  useEffect(() => {
+    if (!menuChat) return;
+    const close = () => setMenuChat(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [menuChat]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, streamText, sending]);
+    const el = scrollRef.current;
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [messages, streaming]);
 
+  // Ajusta a altura do campo de texto ao conteúdo.
   useEffect(() => {
-    if (!sending || !activeChat) return;
-    let cancelled = false;
-    let attempts = 0;
-    const poll = async () => {
-      while (!cancelled && attempts < 300) {
-        attempts += 1;
-        await new Promise(resolve => window.setTimeout(resolve, 900));
-        if (cancelled) break;
-        try {
-          const [messageData, activeData] = await Promise.all([
-            api(`/chats/${encodeURIComponent(activeChat)}/messages`),
-            api(`/chats/${encodeURIComponent(activeChat)}/active`)
-          ]);
-          const loaded = messageData.messages || [];
-          if (loaded.length) setMessages(loaded);
-          if (!activeData.active && attempts > 1) {
-            if (loaded.length) setMessages(loaded);
-            setSending(false);
-            setStreamText('');
-            refreshChats();
-            break;
-          }
-        } catch {
-          // Falhas transitórias durante uma resposta não encerram o polling.
-        }
-      }
-      if (attempts >= 300 && !cancelled) {
-        setSending(false);
-        notify('A resposta ainda pode estar sendo processada. Atualize a conversa para conferir.');
-      }
-    };
-    poll();
-    return () => { cancelled = true; };
-  }, [sending, activeChat, refreshChats, notify]);
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [draft]);
+
+  function onScroll() {
+    const el = scrollRef.current;
+    if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
 
   const visibleChats = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('pt-BR');
-    const filtered = term ? chats.filter(chat => (chat.title || '').toLocaleLowerCase('pt-BR').includes(term)) : chats;
-    return groupChats(filtered);
+    return groupChats(term ? chats.filter(c => (c.title || '').toLocaleLowerCase('pt-BR').includes(term)) : chats);
   }, [chats, search]);
 
-  const selectedModelInfo = useMemo(() => {
-    const [providerID, ...rest] = selectedModel.split('/');
-    const id = rest.join('/');
-    return status.models?.find(model => model.providerID === providerID && model.id === id) || null;
-  }, [selectedModel, status.models]);
+  const modelInfo = useCallback(key => status.models.find(m => m.key === key), [status.models]);
+  const currentModel = modelInfo(selectedModel);
 
-  async function createChat() {
-    try {
-      const data = await api('/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Nova conversa' }) });
-      const chat = data.chat;
-      if (!chat?.id) throw new Error('O OpenCode não retornou o identificador da conversa.');
-      setActiveChat(chat.id);
-      setMessages([]);
-      setStreamText('');
-      setSending(false);
-      setDraft('');
-      setAttachments([]);
-      setSidebarOpen(false);
-      await refreshChats();
-      textareaRef.current?.focus();
-    } catch (error) {
-      notify(error.message);
-    }
-  }
-
-  async function openChat(chatID) {
-    if (sending && activeChat !== chatID) {
-      notify('Aguarde a resposta atual terminar antes de trocar de conversa.');
-      return;
-    }
-    setActiveChat(chatID);
-    setStreamText('');
-    setSidebarOpen(false);
-    try {
-      await loadMessages(chatID);
-    } catch (error) {
-      notify(error.message);
-    }
-  }
-
-  function addFiles(fileList) {
-    const incoming = Array.from(fileList || []);
-    const valid = incoming.filter(file => {
-      if (file.size > MAX_FILE_BYTES) {
-        notify(`${file.name} excede o limite de 20 MB.`);
-        return false;
-      }
-      return true;
-    });
-    setAttachments(previous => [...previous, ...valid].slice(0, 5));
-  }
-
-  async function sendMessage() {
-    const text = draft.trim();
-    if ((!text && attachments.length === 0) || sending) return;
-    if (!selectedModel) {
-      setHelpOpen(true);
-      notify('Nenhum modelo disponível. Conecte um provedor e selecione um modelo.');
-      return;
-    }
-
-    let chatID = activeChat;
-    if (!chatID) {
-      try {
-        const created = await api('/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Nova conversa' }) });
-        chatID = created.chat.id;
-        setActiveChat(chatID);
-      } catch (error) {
-        notify(error.message);
-        return;
-      }
-    }
-
-    const pendingFiles = attachments.map(file => ({ name: file.name, type: file.type, size: file.size }));
-    const optimisticUser = { id: `local-${Date.now()}`, role: 'user', text, files: pendingFiles, createdAt: Date.now() };
-    setMessages(previous => [...previous, optimisticUser, { id: `pending-${Date.now()}`, role: 'assistant', text: '', files: [], pending: true }]);
+  function newChat() {
+    if (sending) { notify('Aguarde a resposta atual terminar (ou interrompa).'); return; }
+    setActiveId(null);
+    setMessages([]);
     setDraft('');
     setAttachments([]);
-    setSending(true);
-    setStreamText('');
-
-    try {
-      const form = new FormData();
-      form.append('text', text);
-      const [providerID, ...modelParts] = selectedModel.split('/');
-      form.append('providerID', providerID || 'openai');
-      form.append('modelID', modelParts.join('/'));
-      pendingFiles.forEach((_file, index) => form.append('files', attachments[index]));
-      const response = await api(`/chats/${encodeURIComponent(chatID)}/messages`, { method: 'POST', body: form });
-      if (!response.queued) throw new Error('A mensagem não foi encaminhada ao OpenCode.');
-      refreshChats();
-    } catch (error) {
-      setSending(false);
-      setMessages(previous => [...previous.filter(message => !message.pending), { id: `error-${Date.now()}`, role: 'assistant', text: `Não consegui enviar a mensagem.\n\n**Detalhe:** ${error.message}`, error: true }]);
-      notify(error.message);
-    }
+    setEditing(null);
+    setSidebarOpen(false);
+    setTimeout(() => textareaRef.current?.focus(), 0);
   }
 
-  async function stopGeneration() {
-    if (!activeChat) return;
+  async function openChat(id) {
+    if (sending) { notify('Aguarde a resposta atual terminar (ou interrompa).'); return; }
+    setSidebarOpen(false);
+    setEditing(null);
     try {
-      await api(`/chats/${encodeURIComponent(activeChat)}/stop`, { method: 'POST' });
-    } catch (error) {
-      notify(error.message);
-    }
-    setSending(false);
-    setStreamText('');
-    loadMessages(activeChat).catch(() => {});
-  }
-
-  async function deleteChat(chatID) {
-    if (!window.confirm('Excluir esta conversa permanentemente?')) return;
-    try {
-      await api(`/chats/${encodeURIComponent(chatID)}`, { method: 'DELETE' });
-      if (activeChat === chatID) {
-        setActiveChat(null);
-        setMessages([]);
-        setSending(false);
-      }
-      setMenuChat(null);
-      await refreshChats();
+      const { chat } = await api(`/chats/${id}`);
+      setActiveId(id);
+      setMessages(chat.messages || []);
+      stickToBottom.current = true;
+      if (chat.model && modelInfo(chat.model)) setSelectedModel(chat.model);
     } catch (error) {
       notify(error.message);
     }
   }
 
-  function beginRename(chat) {
-    setRenamingChat(chat.id);
-    setRenameValue(chat.title || '');
-    setMenuChat(null);
+  function addFiles(list) {
+    const incoming = Array.from(list || []).filter(file => {
+      if (file.size > MAX_FILE_BYTES) { notify(`${file.name} excede o limite de 20 MB.`); return false; }
+      return true;
+    });
+    setAttachments(prev => {
+      const next = [...prev, ...incoming];
+      if (next.length > MAX_FILES) notify(`Máximo de ${MAX_FILES} arquivos por mensagem.`);
+      return next.slice(0, MAX_FILES);
+    });
   }
 
-  async function saveRename(chatID) {
-    if (!renameValue.trim()) return;
+  async function runStream(chatId, form) {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setStreaming({ text: '', reasoning: '' });
+    stickToBottom.current = true;
+    let finalMessage = null;
     try {
-      await api(`/chats/${encodeURIComponent(chatID)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: renameValue.trim() })
+      await streamPost(`/chats/${chatId}/messages`, form, {
+        signal: controller.signal,
+        onEvent: event => {
+          if (event.type === 'chat') {
+            setMessages(event.chat.messages);
+            setChats(prev => {
+              const exists = prev.some(c => c.id === chatId);
+              const entry = { id: chatId, title: event.chat.title, updatedAt: Date.now(), pinned: false };
+              return exists ? prev.map(c => c.id === chatId ? { ...c, title: event.chat.title, updatedAt: Date.now() } : c) : [entry, ...prev];
+            });
+          } else if (event.type === 'text') {
+            setStreaming(s => s && ({ ...s, text: s.text + event.delta }));
+          } else if (event.type === 'reasoning') {
+            setStreaming(s => s && ({ ...s, reasoning: s.reasoning + event.delta }));
+          } else if (event.type === 'model') {
+            setStreaming(s => s && ({ ...s, servedBy: event.model }));
+          } else if (event.type === 'done') {
+            finalMessage = event.message;
+          }
+        }
       });
-      setRenamingChat(null);
-      await refreshChats();
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        finalMessage = { id: `err-${Date.now()}`, role: 'assistant', text: '', error: error.message, createdAt: Date.now() };
+      }
+    }
+    if (controller.signal.aborted && !finalMessage) {
+      // O servidor salva a resposta parcial; recarrega a conversa para exibi-la.
+      await new Promise(r => setTimeout(r, 300));
+      try { const { chat } = await api(`/chats/${chatId}`); setMessages(chat.messages); } catch { /* ignore */ }
+    } else if (finalMessage) {
+      setMessages(prev => [...prev, finalMessage]);
+      if (finalMessage.error) notify(finalMessage.error);
+    }
+    abortRef.current = null;
+    setStreaming(null);
+    refreshChats();
+  }
+
+  async function sendMessage(textOverride) {
+    const text = (textOverride ?? draft).trim();
+    if ((!text && !attachments.length) || sending) return;
+    if (!selectedModel) { setSettingsOpen(true); notify('Selecione um modelo ou ative um provedor.'); return; }
+    let chatId = activeId;
+    if (!chatId) {
+      try {
+        const { chat } = await api('/chats', { method: 'POST', json: { title: 'Nova conversa' } });
+        chatId = chat.id;
+        setActiveId(chatId);
+      } catch (error) { notify(error.message); return; }
+    }
+    const form = new FormData();
+    form.append('text', text);
+    form.append('model', selectedModel);
+    attachments.forEach(file => form.append('files', file));
+    setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: attachments.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
+    setDraft('');
+    setAttachments([]);
+    await runStream(chatId, form);
+  }
+
+  async function regenerate() {
+    if (sending || !activeId) return;
+    setMessages(prev => {
+      const copy = [...prev];
+      while (copy.length && copy.at(-1).role === 'assistant') copy.pop();
+      return copy;
+    });
+    const form = new FormData();
+    form.append('model', selectedModel);
+    form.append('regenerate', '1');
+    await runStream(activeId, form);
+  }
+
+  async function submitEdit(message) {
+    const text = editValue.trim();
+    if (!text) return;
+    try {
+      const { chat } = await api(`/chats/${activeId}/truncate`, { method: 'POST', json: { messageId: message.id } });
+      setMessages(chat.messages);
+      setEditing(null);
+      await sendMessage(text);
     } catch (error) {
       notify(error.message);
     }
   }
 
-  function handleComposerKeyDown(event) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      sendMessage();
-    }
+  function stop() {
+    abortRef.current?.abort();
   }
 
-  function copyMessage(text) {
-    navigator.clipboard.writeText(text).then(() => notify('Resposta copiada.')).catch(() => notify('Não foi possível copiar.'));
+  async function deleteChat(id) {
+    if (!window.confirm('Excluir esta conversa e seus anexos permanentemente?')) return;
+    try {
+      await api(`/chats/${id}`, { method: 'DELETE' });
+      if (activeId === id) { setActiveId(null); setMessages([]); }
+      await refreshChats();
+    } catch (error) { notify(error.message); }
   }
 
-  const messagesForDisplay = messages.filter(message => !message.pending);
-  const isEmpty = !activeChat || messages.length === 0;
+  async function togglePin(chat) {
+    await api(`/chats/${chat.id}`, { method: 'PATCH', json: { pinned: !chat.pinned } }).catch(e => notify(e.message));
+    refreshChats();
+  }
+
+  async function saveRename(id) {
+    const title = renameValue.trim();
+    setRenaming(null);
+    if (!title) return;
+    await api(`/chats/${id}`, { method: 'PATCH', json: { title } }).catch(e => notify(e.message));
+    refreshChats();
+  }
+
+  async function toggleFavorite(key) {
+    const next = favorites.includes(key) ? favorites.filter(k => k !== key) : [...favorites, key];
+    setFavorites(next);
+    api('/settings', { method: 'PUT', json: { favorites: next } }).catch(e => notify(e.message));
+  }
+
+  function copy(text) {
+    navigator.clipboard.writeText(text).then(() => notify('Copiado.')).catch(() => notify('Não foi possível copiar.'));
+  }
+
+  const isEmpty = !activeId && messages.length === 0;
+  const lastAssistantIndex = messages.map(m => m.role).lastIndexOf('assistant');
+  const enabledProviders = status.providers.filter(p => p.ok);
 
   return (
-    <div className="app-shell" data-theme={theme}>
+    <div className="app-shell"
+      onDragOver={e => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={e => { if (e.currentTarget === e.target || !e.relatedTarget) setDragging(false); }}
+      onDrop={e => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
       <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
         <div className="sidebar-brand">
           <div className="brand-mark"><Sparkles size={19} strokeWidth={2.1} /></div>
-          <div className="brand-copy"><strong>Casa GPT</strong><span>Seu espaço de IA</span></div>
+          <div className="brand-copy"><strong>Casa GPT</strong><span>Seu espaço de IA · v{status.version || '2'}</span></div>
           <button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Fechar menu"><X size={18} /></button>
         </div>
 
-        <button className="new-chat-button" onClick={createChat}>
+        <button className="new-chat-button" onClick={newChat}>
           <Plus size={17} /> <span>Nova conversa</span> <span className="shortcut">⌘ K</span>
         </button>
 
-        <div className="history-heading">
-          <span>Conversas</span>
-          <button className="icon-button small" onClick={refreshChats} title="Atualizar histórico"><Archive size={15} /></button>
-        </div>
+        <div className="history-heading"><span>Conversas</span><span className="count">{chats.length}</span></div>
         <div className="history-search">
           <Search size={15} />
-          <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar conversas" />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar conversas" />
           {search && <button onClick={() => setSearch('')} aria-label="Limpar busca"><X size={13} /></button>}
         </div>
         <div className="history-list">
@@ -411,23 +355,25 @@ export default function App() {
             <div className="history-group" key={group}>
               <div className="history-group-label">{group}</div>
               {items.map(chat => (
-                <div className={`history-item-wrap ${activeChat === chat.id ? 'active' : ''}`} key={chat.id}>
-                  {renamingChat === chat.id ? (
-                    <form className="rename-form" onSubmit={event => { event.preventDefault(); saveRename(chat.id); }}>
-                      <input autoFocus value={renameValue} onChange={event => setRenameValue(event.target.value)} onBlur={() => saveRename(chat.id)} />
+                <div className={`history-item-wrap ${activeId === chat.id ? 'active' : ''}`} key={chat.id}>
+                  {renaming === chat.id ? (
+                    <form className="rename-form" onSubmit={e => { e.preventDefault(); saveRename(chat.id); }}>
+                      <input autoFocus value={renameValue} onChange={e => setRenameValue(e.target.value)} onBlur={() => saveRename(chat.id)} onKeyDown={e => e.key === 'Escape' && setRenaming(null)} />
                       <button type="submit" aria-label="Salvar nome"><Check size={14} /></button>
                     </form>
                   ) : (
                     <>
-                      <button className="history-item" onClick={() => openChat(chat.id)}>
-                        <MessageSquare size={15} />
+                      <button className="history-item" onClick={() => openChat(chat.id)} onDoubleClick={() => { setRenaming(chat.id); setRenameValue(chat.title); }}>
+                        {chat.pinned ? <Pin size={14} /> : <MessageSquare size={14} />}
                         <span>{chat.title}</span>
                       </button>
-                      <button className="history-more" onClick={() => setMenuChat(menuChat === chat.id ? null : chat.id)} aria-label="Opções da conversa"><MoreHorizontal size={16} /></button>
+                      <button className="history-more" onClick={e => { e.stopPropagation(); setMenuChat(menuChat === chat.id ? null : chat.id); }} aria-label="Opções"><MoreHorizontal size={16} /></button>
                       {menuChat === chat.id && (
-                        <div className="chat-context-menu">
-                          <button onClick={() => beginRename(chat)}><Pencil size={14} /> Renomear</button>
-                          <button className="danger-item" onClick={() => deleteChat(chat.id)}><Trash2 size={14} /> Excluir</button>
+                        <div className="chat-context-menu" onClick={e => e.stopPropagation()}>
+                          <button onClick={() => { setMenuChat(null); togglePin(chat); }}>{chat.pinned ? <><PinOff size={14} /> Desafixar</> : <><Pin size={14} /> Fixar</>}</button>
+                          <button onClick={() => { setMenuChat(null); setRenaming(chat.id); setRenameValue(chat.title); }}><Pencil size={14} /> Renomear</button>
+                          <a href={`/api/chats/${chat.id}/export`} onClick={() => setMenuChat(null)}><Download size={14} /> Exportar (.md)</a>
+                          <button className="danger-item" onClick={() => { setMenuChat(null); deleteChat(chat.id); }}><Trash2 size={14} /> Excluir</button>
                         </div>
                       )}
                     </>
@@ -439,11 +385,14 @@ export default function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <div className={`connection-card ${status.authenticated ? 'connected' : 'disconnected'}`}>
+          <button className={`connection-card ${enabledProviders.length ? 'connected' : 'disconnected'}`} onClick={() => setSettingsOpen(true)}>
             <span className="connection-dot" />
-            <div><strong>{status.authenticated ? 'Provedor conectado' : 'Nenhum provedor'}</strong><span>{status.authenticated ? (status.connectedProviders || []).join(', ') : 'Configure um provedor de IA'}</span></div>
-            <button className="icon-button small" onClick={() => setHelpOpen(true)} title="Ajuda de conexão"><CircleHelp size={15} /></button>
-          </div>
+            <div>
+              <strong>{status.loading ? 'Verificando provedores…' : enabledProviders.length ? `${enabledProviders.length} provedor(es) · ${status.models.length} modelos` : 'Nenhum provedor ativo'}</strong>
+              <span>{enabledProviders.length ? enabledProviders.map(p => p.name).join(', ') : 'Clique para configurar'}</span>
+            </div>
+            <Settings2 size={15} />
+          </button>
           <div className="sidebar-footer">
             <span>CASA GANZÁ · LOCAL</span>
             <button className="icon-button small" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Alternar tema">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
@@ -457,133 +406,135 @@ export default function App() {
         <header className="topbar">
           <div className="topbar-left">
             <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Abrir menu"><Menu size={19} /></button>
-            <div className="mobile-brand"><span className="brand-mark small-mark"><Sparkles size={15} /></span><strong>Casa GPT</strong></div>
-            <div className="topbar-title">{activeChat ? (chats.find(chat => chat.id === activeChat)?.title || 'Conversa') : 'Novo chat'}</div>
+            <div className="mobile-brand"><span className="brand-mark small-mark"><Sparkles size={15} /></span></div>
+            <ModelPicker status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
+              onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => setSettingsOpen(true)} />
           </div>
+          <div className="topbar-title">{activeChat?.title || (activeId ? 'Conversa' : '')}</div>
           <div className="topbar-right">
-            <div className="model-select-wrap">
-              <button className="model-select" onClick={() => setModelMenuOpen(open => !open)} disabled={!status.models?.length}>
-                <span className="model-status-dot" />
-                <span>{selectedModelInfo?.name || (status.models?.length ? 'Selecionar modelo' : 'Modelos indisponíveis')}</span>
-                <ChevronDown size={14} />
-              </button>
-              {modelMenuOpen && (
-                <div className="model-menu">
-                  <div className="model-menu-title">Modelos disponíveis</div>
-                  {(status.models || []).map(model => {
-                    const key = `${model.providerID}/${model.id}`;
-                    return <button key={key} className={selectedModel === key ? 'selected' : ''} onClick={() => { setSelectedModel(key); setModelMenuOpen(false); }}>
-                      <span><strong>{model.name}</strong><small>{model.providerName || model.providerID} · {model.id}</small></span>
-                      {selectedModel === key && <Check size={15} />}
-                    </button>;
-                  })}
-                  {!status.models?.length && <div className="model-menu-empty">Nenhum modelo disponível. Configure um provedor nas opções de conexão.</div>}
-                </div>
-              )}
-            </div>
-            <button className="icon-button" onClick={() => setHelpOpen(true)} title="Ajuda e conexão"><Settings2 size={17} /></button>
+            {activeId && <a className="icon-button" href={`/api/chats/${activeId}/export`} title="Exportar conversa"><Download size={17} /></a>}
+            <button className="icon-button" onClick={newChat} title="Nova conversa"><Plus size={18} /></button>
+            <button className="icon-button" onClick={() => setSettingsOpen(true)} title="Configurações (⌘ ,)"><Settings2 size={17} /></button>
           </div>
         </header>
 
-        <section className={`conversation-area ${isEmpty ? 'conversation-empty' : ''}`}>
+        <section className={`conversation-area ${isEmpty ? 'conversation-empty' : ''}`} ref={scrollRef} onScroll={onScroll}>
           {isEmpty ? (
             <div className="welcome-content">
               <div className="welcome-orb"><Sparkles size={27} /></div>
               <div className="eyebrow">SEU ASSISTENTE PESSOAL</div>
               <h1>O que vamos <span>explorar</span> hoje?</h1>
-              <p>Converse com seus modelos favoritos, envie documentos e mantenha tudo organizado no seu computador.</p>
+              <p>Converse com modelos do FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros. Envie documentos e mantenha tudo salvo no seu computador.</p>
               <div className="suggestion-grid">
-                <button onClick={() => setDraft('Explique este assunto de forma didática, com exemplos práticos.') }><span className="suggestion-icon violet"><Zap size={17} /></span><span><strong>Aprender algo novo</strong><small>Explicações e exemplos didáticos</small></span></button>
-                <button onClick={() => setDraft('Analise este documento e apresente os principais pontos, riscos e conclusões.') }><span className="suggestion-icon blue"><FileText size={17} /></span><span><strong>Analisar documentos</strong><small>Resumos, tabelas e interpretações</small></span></button>
-                <button onClick={() => setDraft('Ajude-me a estruturar um plano de trabalho, com etapas e prioridades.') }><span className="suggestion-icon amber"><Clipboard size={17} /></span><span><strong>Organizar ideias</strong><small>Planejamento e produtividade</small></span></button>
-                <button onClick={() => setDraft('Revise o texto abaixo, mantendo o sentido e melhorando a clareza:') }><span className="suggestion-icon green"><Pencil size={17} /></span><span><strong>Escrever e revisar</strong><small>Textos, e-mails e apresentações</small></span></button>
+                <button onClick={() => setDraft('Explique este assunto de forma didática, com exemplos práticos: ')}><span className="suggestion-icon violet"><Zap size={17} /></span><span><strong>Aprender algo novo</strong><small>Explicações e exemplos didáticos</small></span></button>
+                <button onClick={() => setDraft('Analise este documento e apresente os principais pontos, riscos e conclusões.')}><span className="suggestion-icon blue"><FileText size={17} /></span><span><strong>Analisar documentos</strong><small>PDF, Word, planilhas CSV e imagens</small></span></button>
+                <button onClick={() => setDraft('Ajude-me a estruturar um plano de trabalho, com etapas e prioridades, para: ')}><span className="suggestion-icon amber"><Clipboard size={17} /></span><span><strong>Organizar ideias</strong><small>Planejamento e produtividade</small></span></button>
+                <button onClick={() => setDraft('Revise o texto abaixo, mantendo o sentido e melhorando a clareza:\n\n')}><span className="suggestion-icon green"><Pencil size={17} /></span><span><strong>Escrever e revisar</strong><small>Textos, e-mails e apresentações</small></span></button>
               </div>
             </div>
           ) : (
             <div className="message-list">
-              {messagesForDisplay.map((message, index) => (
-                <article className={`message-row ${message.role}`} key={message.id || index}>
-                  <div className={`message-avatar ${message.role === 'assistant' ? 'assistant-avatar' : 'user-avatar'}`}>{message.role === 'assistant' ? <Sparkles size={16} /> : <span>G</span>}</div>
-                  <div className="message-content">
-                    <div className="message-meta"><strong>{message.role === 'assistant' ? 'Casa GPT' : 'Você'}</strong>{message.createdAt && <span>{formatTime(message.createdAt)}</span>}</div>
-                    {message.text ? <MarkdownMessage content={message.text} /> : message.role === 'assistant' && <div className="typing-dots"><i /><i /><i /></div>}
-                    {message.files?.length > 0 && <div className="message-files">{message.files.map((file, fileIndex) => <span className="message-file" key={`${file.name}-${fileIndex}`}>{fileIcon(file)}{file.name}</span>)}</div>}
-                    {message.role === 'assistant' && message.text && <div className="message-actions"><button onClick={() => copyMessage(message.text)}><Clipboard size={13} /> Copiar</button></div>}
-                  </div>
-                </article>
-              ))}
+              {messages.map((message, index) => {
+                const info = message.role === 'assistant' ? modelInfo(`${message.providerID}::${message.model}`) : null;
+                return (
+                  <article className={`message-row ${message.role}`} key={message.id || index}>
+                    <div className={`message-avatar ${message.role === 'assistant' ? 'assistant-avatar' : 'user-avatar'}`}>{message.role === 'assistant' ? <Sparkles size={16} /> : <span>G</span>}</div>
+                    <div className="message-content">
+                      <div className="message-meta">
+                        <strong>{message.role === 'assistant' ? 'Casa GPT' : 'Você'}</strong>
+                        {message.role === 'assistant' && message.model && <span className="model-tag">{info?.name || message.model}{message.servedBy ? ` → ${message.servedBy}` : ''} · {message.providerName || message.providerID}</span>}
+                        {message.createdAt && <span>{formatTime(message.createdAt)}</span>}
+                      </div>
+                      {message.reasoning && <Reasoning text={message.reasoning} />}
+                      {editing === message.id ? (
+                        <div className="edit-box">
+                          <textarea autoFocus value={editValue} onChange={e => setEditValue(e.target.value)} rows={Math.min(10, editValue.split('\n').length + 1)} />
+                          <div><button className="secondary-button" onClick={() => setEditing(null)}>Cancelar</button><button className="primary-button" onClick={() => submitEdit(message)}>Enviar</button></div>
+                        </div>
+                      ) : message.text ? <MarkdownMessage content={message.text} /> : null}
+                      {message.files?.length > 0 && (
+                        <div className="message-files">
+                          {message.files.map((file, i) => file.kind === 'image' && file.stored && activeId
+                            ? <a key={i} href={`/api/chats/${activeId}/files/${file.stored}`} target="_blank" rel="noreferrer" className="message-image"><img src={`/api/chats/${activeId}/files/${file.stored}`} alt={file.name} /></a>
+                            : <span className="message-file" key={i} title={file.note || ''}>{fileIcon(file)}{file.name}{file.note && <AlertCircle size={12} className="warn" />}</span>)}
+                        </div>
+                      )}
+                      {message.stopped && <div className="message-note">Resposta interrompida.</div>}
+                      {message.error && <div className="message-error"><AlertCircle size={14} /><span>{message.error}</span></div>}
+                      {editing !== message.id && (
+                        <div className="message-actions">
+                          {message.text && <button onClick={() => copy(message.text)}><Clipboard size={13} /> Copiar</button>}
+                          {message.role === 'user' && !sending && !String(message.id).startsWith('local-') && <button onClick={() => { setEditing(message.id); setEditValue(message.text); }}><Pencil size={13} /> Editar</button>}
+                          {message.role === 'assistant' && index === lastAssistantIndex && !sending && <button onClick={regenerate}><RotateCcw size={13} /> Refazer{currentModel && info?.key !== currentModel.key ? ` com ${currentModel.name}` : ''}</button>}
+                          {message.role === 'assistant' && (message.durationMs || message.usage) && (
+                            <span className="message-stats">{message.durationMs ? `${(message.durationMs / 1000).toFixed(1)} s` : ''}{message.usage?.total_tokens ? ` · ${message.usage.total_tokens} tokens` : ''}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
               {sending && (
                 <article className="message-row assistant streaming-row">
                   <div className="message-avatar assistant-avatar"><Sparkles size={16} /></div>
                   <div className="message-content">
-                    <div className="message-meta"><strong>Casa GPT</strong><span>Gerando resposta</span></div>
-                    {streamText ? <MarkdownMessage content={streamText} /> : <div className="thinking-label"><span className="thinking-pulse" /> Pensando...</div>}
+                    <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}</span><span>gerando…</span></div>
+                    <Reasoning text={streaming.reasoning} live={!streaming.text} />
+                    {streaming.text ? <MarkdownMessage content={streaming.text} /> : <div className="thinking-label"><span className="thinking-pulse" /> {streaming.reasoning ? 'Raciocinando…' : 'Pensando…'}</div>}
                   </div>
                 </article>
               )}
-              <div ref={messagesEndRef} />
             </div>
           )}
         </section>
 
         <footer className="composer-area">
-          {(!status.authenticated || !status.models?.length) && (
-            <button className="connect-inline" onClick={() => setHelpOpen(true)}><AlertCircle size={15} /> {status.message || 'Conecte um provedor para enviar mensagens'} <span>Configurar</span></button>
+          {!status.loading && !status.models.length && (
+            <button className="connect-inline" onClick={() => setSettingsOpen(true)}><AlertCircle size={15} /> Nenhum modelo disponível. <span>Configurar provedores</span></button>
           )}
-          <div className="composer-box">
-            {attachments.length > 0 && <div className="attachment-preview-list">{attachments.map((file, index) => <div className="attachment-preview" key={`${file.name}-${index}`}>
-              <span className="attachment-file-icon">{fileIcon(file)}</span>
-              <span className="attachment-info"><strong>{file.name}</strong><small>{prettySize(file.size)}</small></span>
-              <button onClick={() => setAttachments(previous => previous.filter((_, i) => i !== index))} aria-label={`Remover ${file.name}`}><X size={14} /></button>
-            </div>)}</div>}
+          <div className={`composer-box ${dragging ? 'dragging' : ''}`}>
+            {attachments.length > 0 && (
+              <div className="attachment-preview-list">
+                {attachments.map((file, index) => (
+                  <div className="attachment-preview" key={`${file.name}-${index}`}>
+                    <span className="attachment-file-icon">{fileIcon(file)}</span>
+                    <span className="attachment-info"><strong>{file.name}</strong><small>{prettySize(file.size)}</small></span>
+                    <button onClick={() => setAttachments(prev => prev.filter((_, i) => i !== index))} aria-label={`Remover ${file.name}`}><X size={14} /></button>
+                  </div>
+                ))}
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={draft}
-              onChange={event => setDraft(event.target.value)}
-              onKeyDown={handleComposerKeyDown}
-              onPaste={event => {
-                const files = Array.from(event.clipboardData?.files || []);
-                if (files.length) addFiles(files);
-              }}
-              placeholder="Envie uma mensagem..."
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage(); } }}
+              onPaste={e => { const files = Array.from(e.clipboardData?.files || []); if (files.length) { e.preventDefault(); addFiles(files); } }}
+              placeholder={dragging ? 'Solte os arquivos aqui…' : 'Envie uma mensagem…'}
               rows={1}
-              disabled={sending}
             />
             <div className="composer-toolbar">
               <div className="composer-tools">
-                <input ref={fileInputRef} type="file" multiple hidden onChange={event => { addFiles(event.target.files); event.target.value = ''; }} />
-                <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= 5 || sending} title="Anexar arquivos"><Paperclip size={17} /><span>Anexar</span></button>
+                <input ref={fileInputRef} type="file" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+                <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= MAX_FILES || sending} title="Anexar arquivos (imagens, PDF, Word, texto, código)"><Paperclip size={17} /><span>Anexar</span></button>
                 <span className="composer-divider" />
-                <span className="model-hint"><span className="model-status-dot" />{selectedModelInfo ? `${selectedModelInfo.providerName || selectedModelInfo.providerID} · ${selectedModelInfo.name}` : 'Digite sua mensagem; conecte um modelo para enviar'}</span>
+                <span className="model-hint"><span className={`model-status-dot ${currentModel ? '' : 'off'}`} />{currentModel ? `${currentModel.providerName} · ${currentModel.name}` : 'Selecione um modelo no topo'}</span>
               </div>
               <div className="composer-actions">
-                <span className="enter-hint">Enter para enviar · Shift + Enter para quebrar linha</span>
-                {sending ? <button className="send-button stop-button" onClick={stopGeneration} title="Interromper resposta"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={sendMessage} disabled={!selectedModel || (!draft.trim() && attachments.length === 0)} title={selectedModel ? 'Enviar mensagem' : 'Conecte um provedor e selecione um modelo'}><ArrowUp size={18} /></button>}
+                <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>
+                {sending
+                  ? <button className="send-button stop-button" onClick={stop} title="Interromper resposta"><Square size={14} fill="currentColor" /></button>
+                  : <button className="send-button" onClick={() => sendMessage()} disabled={!selectedModel || (!draft.trim() && !attachments.length)} title="Enviar"><ArrowUp size={18} /></button>}
               </div>
             </div>
           </div>
-          <div className="composer-disclaimer">A IA pode cometer erros. Confira informações importantes. O uso segue as regras e os limites do provedor selecionado.</div>
+          <div className="composer-disclaimer">A IA pode cometer erros. Confira informações importantes. O uso segue as regras e os limites de cada provedor.</div>
         </footer>
       </main>
 
-      {helpOpen && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setHelpOpen(false); }}>
-        <div className="help-modal">
-          <div className="modal-heading"><div className="modal-icon"><Sparkles size={19} /></div><button className="icon-button" onClick={() => setHelpOpen(false)} aria-label="Fechar"><X size={18} /></button></div>
-          <h2>Conectar um provedor de IA</h2>
-          <p>O Casa GPT utiliza o OpenCode para conectar diferentes provedores. Você pode manter o ChatGPT ou configurar outro serviço, como Google Gemini, Anthropic ou OpenRouter, conforme os métodos oferecidos pelo OpenCode.</p>
-          <div className="connection-steps">
-            <div><span>1</span><section><strong>Abra um terminal na pasta Casa GPT</strong><small>Use o PowerShell no Windows ou Terminal no macOS.</small></section></div>
-            <div><span>2</span><section><strong>Para escolher outro provedor, execute</strong><code>npm run auth:provider</code><small>O OpenCode abrirá a lista de provedores e os métodos de autenticação disponíveis.</small></section></div>
-            <div><span>3</span><section><strong>Selecione o provedor e conclua a autenticação</strong><small>Alguns provedores oferecem login; outros exigem uma chave de API. Para ChatGPT Plus/Pro, use <code>npm run auth</code> e escolha “Sign in with ChatGPT”.</small></section></div>
-            <div><span>4</span><section><strong>Volte aqui e atualize a conexão</strong><small>Os modelos dos provedores conectados aparecerão no seletor no topo da tela.</small></section></div>
-          </div>
-          <div className="modal-note"><AlertCircle size={15} /> O uso do ChatGPT segue os limites da sua assinatura. Outros provedores podem exigir chave de API e ter cobrança ou limites próprios; verifique as condições antes de usar.</div>
-          <div className="modal-actions"><button className="secondary-button" onClick={() => setHelpOpen(false)}>Fechar</button><button className="primary-button" onClick={async () => { await refreshStatus(); await refreshChats(); }}> <LoaderCircle size={15} /> Verificar conexão</button></div>
-          <div className="modal-status">{status.authenticated ? <><Check size={14} /> {status.message || 'Provedor conectado.'}</> : <><AlertCircle size={14} /> {status.message || 'Aguardando autenticação.'}</>}</div>
-          {status.diagnostics && <div className="modal-diagnostics">API de provedores: {status.diagnostics.providerEndpoint} · API de modelos: {status.diagnostics.modelEndpoint} · Modelos encontrados: {status.diagnostics.catalogModelCount}</div>}
-        </div>
-      </div>}
-
+      {settingsOpen && <SettingsModal status={status} models={status.models} notify={notify} onClose={() => setSettingsOpen(false)} onSaved={() => refreshStatus(true)} />}
+      {dragging && <div className="drop-overlay"><Paperclip size={28} /> Solte para anexar</div>}
       {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
     </div>
   );

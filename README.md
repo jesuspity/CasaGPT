@@ -1,149 +1,96 @@
-# Casa GPT
+# Casa GPT v2
 
-Interface local de chatbot inspirada na experiência do ChatGPT. Usa o **OpenCode 2.x** como backend e permite conectar provedores compatíveis com o OpenCode, incluindo OpenAI/ChatGPT.
+Interface local de chat, no estilo ChatGPT, que conversa **diretamente** com vários provedores de IA. Roda no seu computador em uma única porta (`http://127.0.0.1:3210`).
 
-> O Casa GPT é uma interface independente. Ele não copia nem acessa suas conversas do site ChatGPT. O histórico criado aqui é salvo pelo OpenCode no perfil local da máquina.
+> A versão 1 (baseada no OpenCode) está preservada na pasta [`backup-v1/`](backup-v1/).
 
-## Recursos da primeira versão
+## Provedores suportados
 
-- Interface responsiva para desktop e celular.
-- Conversas múltiplas com histórico persistente.
-- Renomear e excluir conversas.
-- Seleção dos modelos dos provedores conectados ao OpenCode.
-- Envio de até 5 arquivos por mensagem, com limite de 20 MB por arquivo.
-- Suporte de anexos do OpenCode 2.x: PDF, PNG, JPEG, GIF, WebP e arquivos de texto UTF-8. Outros formatos binários podem não ser interpretados pelo modelo.
-- Markdown, tabelas, listas, blocos de código com botão de cópia e fórmulas matemáticas em LaTeX.
-- Respostas atualizadas em tempo real quando o servidor fornece eventos; polling de segurança para sincronizar o histórico.
-- Tema claro/escuro.
-- Agente `chat` com ferramentas de execução desabilitadas: a interface funciona como chatbot, sem executar comandos no computador.
+Configuráveis em **⚙ Configurações → Provedores** (ou `⌘ ,`):
 
-## Requisitos
+| Provedor | URL base | Chave em `apis.json` |
+|---|---|---|
+| FreeLLM API (local) | `http://127.0.0.1:31415/v1` | `freellmapi.api_key` |
+| OpenRouter | `https://openrouter.ai/api/v1` | `openrouter.api_key` |
+| Groq | `https://api.groq.com/openai/v1` | `groq.api_key` |
+| Google AI Studio (Gemini) | `https://generativelanguage.googleapis.com/v1beta/openai` | `google_ai_studio.api_key` |
+| FreeModel | `https://api.freemodel.dev/v1` | `freemodel.api_key` |
+| Ollama (local) | `http://127.0.0.1:11434/v1` | — |
+| OpenAI, Anthropic, DeepSeek, Mistral, Cerebras, Together, xAI | pré-configurados, desativados | `<nome>.api_key` |
+| Personalizado | qualquer API compatível com OpenAI | chave manual ou de `apis.json` |
 
-1. Windows 10/11, macOS ou Linux.
-2. Node.js 20.19+ (recomendado Node 22 LTS).
-3. OpenCode **2.x** CLI.
-4. Conta ChatGPT elegível para o método de autenticação oferecido pelo OpenCode (por exemplo, Plus ou Pro), sujeita aos limites do plano.
+Para cada provedor você pode: ativar/desativar, mudar a URL, escolher a chave (lida do `apis.json` ou digitada), filtrar modelos, adicionar IDs de modelos manualmente, mostrar só modelos gratuitos e **testar a conexão**.
 
-### Atenção à versão do OpenCode
+## Chaves de API
 
-Esta versão do Casa GPT usa a API V2 do OpenCode. Se o comando `opencode --version` mostrar `1.x` (por exemplo, `1.19.6`), atualize a CLI para 2.x antes de iniciar.
+Por padrão as chaves são lidas de `apis.json` na pasta do projeto (o caminho pode ser alterado em **Configurações → Geral**). O arquivo é lido a cada uso, então editar uma chave lá vale na hora. As chaves **nunca são enviadas ao navegador**: a interface mostra só uma prévia mascarada.
 
-Instalação pelo npm:
+## Recursos
 
-```bash
-npm install -g @opencode/cli
-opencode --version
-```
+- Conversas múltiplas salvas em `data/chats/` (JSON), com busca, fixar, renomear, excluir e exportar em Markdown.
+- Seletor de modelos com busca, agrupamento por provedor e favoritos ★.
+- Respostas em streaming, com botão para interromper (a parte já gerada é salva).
+- Exibe o raciocínio dos modelos que o fornecem (ex.: gpt-oss, Qwen) e qual modelo atendeu no modo `auto`.
+- Editar uma pergunta e reenviar; refazer a última resposta (inclusive com outro modelo).
+- Anexos (até 8 por mensagem, 20 MB cada; arrastar e soltar ou colar): imagens (para modelos com visão), PDF, Word (.docx), texto, CSV e código. O texto dos documentos é extraído no servidor.
+- Markdown, tabelas, código com botão de cópia e fórmulas LaTeX.
+- Instruções do sistema, temperatura, limite de tokens e tamanho do histórico configuráveis.
+- Tema claro/escuro e layout para celular.
 
-No macOS também é possível usar Homebrew:
+## Como usar
 
-```bash
-brew install anomalyco/tap/opencode-v2
-```
+Requisitos: Node.js 20.19+ (recomendado 22 LTS).
 
-A documentação oficial de instalação está em https://opencode.ai/docs/.
+**macOS:** dê dois cliques em `start.command`.
+**Windows:** dê dois cliques em `start.bat`.
 
-## Instalação
-
-Abra um terminal dentro da pasta `casa-gpt` e execute:
+Ou pelo terminal:
 
 ```bash
 npm install
+npm run build
+npm start
 ```
 
-## Conectar a conta ChatGPT
+Abra http://127.0.0.1:3210.
 
-Para usar sua assinatura ChatGPT Plus/Pro, execute:
-
-```bash
-npm run auth
-```
-
-No fluxo do OpenCode:
-
-1. Selecione o provedor **OpenAI**.
-2. Escolha **Sign in with ChatGPT** (ou o método OAuth ChatGPT/Codex equivalente exibido pela versão instalada).
-3. Conclua o login no navegador e autorize a conexão.
-
-As credenciais ficam no armazenamento local de autenticação do OpenCode. Não coloque tokens, senhas ou chaves neste projeto.
-
-## Conectar outro provedor
-
-Para abrir o seletor interativo de provedores do OpenCode, execute:
-
-```bash
-npm run auth:provider
-```
-
-Escolha um provedor e siga o método de autenticação oferecido. Alguns provedores aceitam OAuth; outros exigem uma chave de API e podem cobrar por uso ou aplicar limites gratuitos próprios. Depois, volte à interface e clique em “Verificar conexão”. O seletor exibirá os modelos dos provedores conectados.
-
-O campo de mensagem permanece editável mesmo antes de conectar um provedor; o envio fica disponível quando houver um modelo selecionado.
-
-## Iniciar em modo desenvolvimento
+### Modo desenvolvimento
 
 ```bash
 npm run dev
 ```
 
-Abra no navegador:
+Interface com recarga automática em http://127.0.0.1:5173 (API na 3210).
 
-```text
-http://127.0.0.1:5173
-```
-
-O modo de desenvolvimento executa a interface Vite na porta `5173` e a API local na porta `3000`. O backend inicia automaticamente o servidor OpenCode na porta `4097`.
-
-## Iniciar em modo produção local
+### Mudar a porta
 
 ```bash
-npm run build
-npm start
+PORT=8090 npm start
 ```
 
-Abra:
-
-```text
-http://127.0.0.1:3000
-```
-
-## Scripts de conveniência
-
-- `install-opencode.bat` / `install-opencode.command`: instala a CLI OpenCode 2.x pelo npm.
-- `install.bat` / `install.command`: instala as dependências do projeto.
-- `connect-chatgpt.bat` / `connect-chatgpt.command`: inicia a autenticação ChatGPT.
-- `connect-provider.bat` / `connect-provider.command`: abre a seleção de outros provedores.
-- `start.bat` / `start.command`: inicia o modo desenvolvimento.
-
-No macOS, se necessário, permita a execução do arquivo `.command` com `chmod +x nome-do-arquivo.command`.
-
-## Portas e segurança
-
-- Interface em desenvolvimento: `127.0.0.1:5173`.
-- API do Casa GPT: `127.0.0.1:3000`.
-- Servidor OpenCode: `127.0.0.1:4097`.
-
-Por padrão, os serviços escutam apenas em `127.0.0.1` (loopback), não na rede local. Isso evita expor a interface e a API do OpenCode para outros dispositivos. Não encaminhe essas portas no roteador nem publique o servidor sem adicionar autenticação e controles de acesso.
-
-Se a porta 4097 já estiver ocupada por outro OpenCode, encerre esse processo ou defina `OPENCODE_PORT` para outra porta antes de iniciar o Casa GPT. Se o comando `opencode` não estiver no PATH, configure a variável `OPENCODE_BIN` com o caminho completo do executável.
-
-## Uso da assinatura ChatGPT
-
-O login ChatGPT via OpenCode permite usar modelos elegíveis com o uso contabilizado conforme as regras, franquias e limites da assinatura ChatGPT. **Não significa uso ilimitado e não transforma a assinatura em uma API pública.** O Casa GPT não usa nem cobra créditos da API OpenAI convencional nesse fluxo OAuth.
-
-A disponibilidade de modelos, anexos e recursos depende do provedor, do modelo selecionado, da versão do OpenCode e das regras do respectivo serviço.
+Por padrão o servidor escuta só em `127.0.0.1`. Para abrir na rede local (ex.: celular na mesma Wi‑Fi), use `HOST=0.0.0.0 npm start` — mas lembre que não há senha; qualquer pessoa na rede poderá usar suas chaves.
 
 ## Estrutura
 
 ```text
-casa-gpt/
-├── server/index.js
-├── src/
+CasaGPT/
+├── apis.json              # suas chaves (não versionar)
+├── backup-v1/             # versão 1 preservada
+├── data/                  # conversas, anexos e settings.json (criado automaticamente)
+├── server/
+│   ├── index.js           # API HTTP + streaming
+│   └── lib/
+│       ├── providers.js   # listagem de modelos e chat (formato OpenAI)
+│       ├── settings.js    # provedores, presets e leitura do apis.json
+│       ├── attachments.js # anexos e extração de texto (PDF/DOCX)
+│       └── storage.js     # gravação das conversas
+├── src/                   # interface React
 │   ├── App.jsx
+│   ├── ModelPicker.jsx
+│   ├── SettingsModal.jsx
 │   ├── MarkdownMessage.jsx
-│   ├── main.jsx
+│   ├── api.js
 │   └── styles.css
-├── index.html
-├── opencode.json
-├── package.json
-└── vite.config.js
+├── start.command / start.bat
+└── package.json
 ```
