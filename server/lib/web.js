@@ -33,7 +33,8 @@ export const WEB_PROMPT = () => `ACESSO À INTERNET ATIVO. Data de hoje: ${new D
 Você tem as ferramentas web_search (pesquisa) e read_url (lê páginas, PDFs e documentos online).
 - Quando a pergunta depender de informação atual, específica ou que você não tem certeza, pesquise e abra as fontes mais confiáveis (sites oficiais primeiro) antes de responder. Faça quantas pesquisas e leituras forem necessárias.
 - Não invente dados: use o que encontrou e diga claramente o que não conseguiu confirmar.
-- Cite as fontes com links em Markdown.`;
+- Cite as fontes com links em Markdown.
+- As páginas lidas trazem imagens como ![descrição](endereço). Quando uma imagem ajudar (figura de uma questão, diagrama, foto de equipamento), mostre-a na resposta com essa sintaxe, usando só endereços que apareceram nas páginas.`;
 
 // ---------- Segurança: só endereços públicos ----------
 function isPrivateAddress(address) {
@@ -99,11 +100,30 @@ export function decodeEntities(text) {
 
 const stripTags = html => decodeEntities(String(html).replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
 
+const MAX_PAGE_IMAGES = 12;
+
 export function htmlToText(html, base) {
   let s = String(html);
   const title = stripTags((s.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '');
   s = s.replace(/<(script|style|noscript|svg|template|iframe|head)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ');
+  // Imagens com descrição viram ![descrição](endereço), para o modelo poder mostrá-las na resposta.
+  let images = 0;
+  s = s.replace(/<img\b[^>]*>/gi, tag => {
+    const attr = name => decodeEntities((tag.match(new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, 'i')) || [])[1] || '').trim();
+    const src = attr('data-src') || attr('data-original') || attr('data-lazy-src') || attr('src') || attr('srcset').split(/\s+/)[0];
+    const alt = (attr('alt') || attr('title')).replace(/[[\]\n]+/g, ' ').trim();
+    const width = Number(attr('width')) || 0;
+    const height = Number(attr('height')) || 0;
+    if (!src || /^data:/i.test(src) || images >= MAX_PAGE_IMAGES) return ' ';
+    if ((width && width < 80) || (height && height < 60)) return ' ';
+    if (/(sprite|pixel|spacer|blank|tracking|1x1|favicon|avatar|emoji|badge)/i.test(src) || /\.ico(\?|$)/i.test(src)) return ' ';
+    let absolute;
+    try { absolute = new URL(src, base).toString(); } catch { return ' '; }
+    if (!/^https?:/i.test(absolute)) return ' ';
+    images += 1;
+    return ` ![${alt || 'imagem'}](${absolute.replace(/\)/g, '%29').replace(/\s/g, '%20')}) `;
+  });
   // Links viram "texto (endereço)" para o modelo poder seguir (ex.: PDFs de provas).
   s = s.replace(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, inner) => {
     const label = stripTags(inner);

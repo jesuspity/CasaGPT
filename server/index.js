@@ -3,10 +3,11 @@ import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs';
 import { ROOT, listChats, getChat, saveChat, createChat, deleteChat, newId, uploadPath } from './lib/storage.js';
-import { getSettings, saveSettings, publicSettings } from './lib/settings.js';
+import { getSettings, saveSettings, publicSettings, resolveKey } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
 import { normalizeEffort } from './lib/effort.js';
 import { WEB_PROMPT } from './lib/web.js';
+import { FORMAT_PROMPT } from './lib/formatPrompt.js';
 import { processUploads, toProviderMessage, MAX_FILES, MAX_FILE_SIZE } from './lib/attachments.js';
 import { loginStatus, startLogin, cancelLogin, getLoginState } from './lib/chatgpt.js';
 import { extractCodeBlocks, collectProjectFiles } from '../src/codefiles.js';
@@ -100,6 +101,7 @@ app.use('/api', (req, res, next) => {
 const requireAdmin = (req, res, next) => req.user?.admin ? next() : res.status(403).json({ error: 'Apenas administradores podem alterar as configurações.' });
 
 app.get('/api/auth/me', (req, res) => res.json({ user: req.user }));
+
 
 // ---------- Acesso de qualquer lugar (túnel Cloudflare) ----------
 app.get('/api/remote', requireAdmin, (_req, res) => res.json(tunnelState()));
@@ -308,6 +310,34 @@ app.get('/api/chats/:id/files/:stored', (req, res) => {
   res.sendFile(file);
 });
 
+// ---------- Ditado por voz (reserva para navegadores sem reconhecimento de voz próprio) ----------
+// Usa o Whisper da Groq com a chave já configurada; o áudio não é guardado no computador.
+function transcriber() {
+  const settings = getSettings();
+  const groq = (settings.providers || []).find(p => p.id === 'groq');
+  const key = groq ? resolveKey(groq, settings) : '';
+  return key ? { url: `${String(groq.baseURL || 'https://api.groq.com/openai/v1').replace(/\/+$/, '')}/audio/transcriptions`, key } : null;
+}
+const audioUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024, files: 1 } }).single('audio');
+app.get('/api/transcribe', (_req, res) => res.json({ available: Boolean(transcriber()) }));
+app.post('/api/transcribe', (req, res, next) => audioUpload(req, res, error => (error ? res.status(400).json({ error: error.code === 'LIMIT_FILE_SIZE' ? 'Gravação longa demais (máx. 25 MB).' : error.message }) : next())), wrap(async (req, res) => {
+  const service = transcriber();
+  if (!service) return res.status(503).json({ error: 'Ditado pelo servidor indisponível: falta a chave da Groq nas Configurações.' });
+  if (!req.file?.buffer?.length) return res.status(400).json({ error: 'Nenhum áudio recebido.' });
+  const mime = String(req.file.mimetype || 'audio/webm');
+  const ext = mime.includes('mp4') || mime.includes('m4a') || mime.includes('aac') ? 'm4a' : mime.includes('ogg') ? 'ogg' : mime.includes('wav') ? 'wav' : 'webm';
+  const form = new FormData();
+  form.append('file', new Blob([req.file.buffer], { type: mime }), `ditado.${ext}`);
+  form.append('model', 'whisper-large-v3');
+  form.append('language', /^[a-z]{2}$/.test(String(req.body?.lang || '')) ? req.body.lang : 'pt');
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  const response = await fetch(service.url, { method: 'POST', headers: { Authorization: `Bearer ${service.key}` }, body: form, signal: AbortSignal.timeout(90_000) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) return res.status(502).json({ error: `Transcrição (Groq): ${data.error?.message || `HTTP ${response.status}`}` });
+  res.json({ text: String(data.text || '').trim() });
+}));
+
 app.get('/api/chats/:id/export', (req, res) => {
   const chat = ownChat(req);
   if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
@@ -482,6 +512,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   const buildMessages = withWeb => {
     const systemPrompt = [
       settings.systemPrompt?.trim(),
+      FORMAT_PROMPT({ agent: agentMode }),
       chat.mode === 'code' ? CODE_MODE_PROMPT : '',
       agentMode ? AGENT_PROMPT : '',
       withWeb ? WEB_PROMPT() : '',

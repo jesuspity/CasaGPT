@@ -1,11 +1,30 @@
 import React from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import { Check, Copy, Download } from 'lucide-react';
+import 'katex/contrib/mhchem';
 import { extractCodeBlocks } from './codefiles.js';
+import { normalizeMath, isMathOnlyLatex, KATEX_OPTIONS } from './mathText.js';
+import { ChartBlock, MermaidBlock, SvgBlock, MathBlock, ImageView } from './RichBlocks.jsx';
+import { fileUrl } from './api.js';
+
+const CHART_LANGS = new Set(['grafico', 'gráfico', 'graficos', 'gráficos', 'chart', 'chartjs', 'graph', 'plot', 'funcao', 'função', 'grafico-json']);
+
+// Imagens embutidas (data:image/…) são permitidas; o resto segue a proteção padrão de links.
+const urlTransform = (url, key) => (key === 'src' && /^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/i.test(url) ? url : defaultUrlTransform(url));
+
+const safeDecode = value => { try { return decodeURIComponent(value); } catch { return value; } };
+
+/** O bloco de código terminou de chegar (tem a cerca de fechamento)? */
+function isClosed(node, source) {
+  const start = node?.position?.start?.offset;
+  const end = node?.position?.end?.offset;
+  if (start === undefined || end === undefined) return true;
+  return /(^|\n)[ \t]*(`{3,}|~{3,})[ \t]*$/.test(source.slice(start, end)) && source.slice(start, end).split('\n').length > 1;
+}
 
 // Texto puro de um nó HAST (o realce de sintaxe transforma o código em vários <span>).
 function textOf(node) {
@@ -62,8 +81,9 @@ function CodeBlock({ className = '', node, block, children, ...props }) {
   );
 }
 
-export default function MarkdownMessage({ content }) {
-  const blocks = React.useMemo(() => extractCodeBlocks(content || ''), [content]);
+export default function MarkdownMessage({ content, chatId = null, streaming = false }) {
+  const text = React.useMemo(() => normalizeMath(content || ''), [content]);
+  const blocks = React.useMemo(() => extractCodeBlocks(text), [text]);
   const findBlock = node => {
     const offset = node?.position?.start?.offset;
     if (offset === undefined) return null;
@@ -74,16 +94,32 @@ export default function MarkdownMessage({ content }) {
     <div className="markdown-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeHighlight]}
+        rehypePlugins={[[rehypeKatex, KATEX_OPTIONS], rehypeHighlight]}
+        urlTransform={urlTransform}
         components={{
           code({ className, children, node, ...props }) {
             const isBlock = Boolean(className) || String(textOf(node) || children).includes('\n');
+            const lang = (/language-(\S+)/.exec(className || '')?.[1] || '').toLowerCase();
+            if (isBlock && lang) {
+              const source = textOf(node).replace(/\n$/, '');
+              const closed = !streaming || isClosed(node, text);
+              if (CHART_LANGS.has(lang)) return <ChartBlock code={source} closed={closed} />;
+              if (lang === 'mermaid') return <MermaidBlock code={source} closed={closed} />;
+              if (lang === 'svg' || (['xml', 'html'].includes(lang) && /^\s*<svg[\s>]/i.test(source) && /<\/svg>\s*$/i.test(source))) return <SvgBlock code={source} closed={closed} />;
+              if (['math', 'katex'].includes(lang) || (['latex', 'tex'].includes(lang) && isMathOnlyLatex(source))) return <MathBlock code={source} />;
+            }
             return isBlock
               ? <CodeBlock className={className} node={node} block={findBlock(node)} {...props}>{children}</CodeBlock>
               : <code className="inline-code" {...props}>{children}</code>;
           },
           a({ href, children, node, ...props }) {
-            return <a href={href} target="_blank" rel="noreferrer" {...props}>{children}</a>;
+            // No modo Agente, links relativos apontam para arquivos da pasta de trabalho.
+            const relative = chatId && href && !/^([a-z][a-z0-9+.-]*:|\/\/|#|\/)/i.test(href);
+            const target = relative ? fileUrl(`/chats/${chatId}/workspace/file?path=${encodeURIComponent(safeDecode(href.replace(/^\.\//, '')))}&download=1`) : href;
+            return <a href={target} target="_blank" rel="noreferrer noopener" {...props}>{children}</a>;
+          },
+          img({ src, alt, title }) {
+            return <ImageView src={src} alt={alt} title={title} chatId={chatId} />;
           },
           table({ children, node, ...props }) {
             return <div className="table-wrap"><table {...props}>{children}</table></div>;
@@ -93,7 +129,7 @@ export default function MarkdownMessage({ content }) {
           }
         }}
       >
-        {content || ''}
+        {text}
       </ReactMarkdown>
     </div>
   );

@@ -1,6 +1,6 @@
-# Casa GPT v3.6
+# Casa GPT v3.7
 
-Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, gera programas e documentos para baixar, **pesquisa na internet** e, no **modo Agente**, cria, edita e executa arquivos numa pasta de trabalho de cada conversa.
+Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, gera programas e documentos para baixar, **pesquisa na internet**, mostra **fórmulas, gráficos, diagramas, figuras e imagens**, aceita **ditado por voz** e, no **modo Agente**, cria, edita e executa arquivos numa pasta de trabalho de cada conversa.
 
 **Duas formas de abrir, o mesmo programa:**
 
@@ -192,6 +192,31 @@ O botão **Internet** (globo), ao lado do Esforço na barra de mensagem, deixa o
 - Provedores gratuitos com limite por minuto (ex.: Groq) podem demorar em pesquisas longas: o Casa GPT espera, resume os resultados e tenta de novo. Para pesquisas grandes, o ChatGPT pela sua conta é o mais rápido.
 - Alguns sites recusam leitores automáticos (ex.: Qconcursos responde 403); nesses casos o modelo procura outra fonte.
 
+## Fórmulas, gráficos, diagramas, figuras e imagens
+
+As respostas são desenhadas na tela; basta pedir ("resolva passo a passo", "mostre o gráfico", "desenhe o diagrama de corpo livre"). Os modelos já recebem as instruções desses formatos.
+
+| O que | Como o modelo escreve | Na tela |
+| --- | --- | --- |
+| Fórmulas | `$…$`, `$$…$$`, `\( … \)`, `\[ … \]`, `\begin{align}`, ```` ```math ```` | KaTeX, com passo a passo alinhado, `\boxed{}` e química `\ce{}` |
+| Gráficos de dados | ```` ```grafico ```` com JSON: `{"tipo":"barra","rotulos":[…],"series":[{"nome":"…","dados":[…]}]}` | linha, barras, área, pizza, rosca, dispersão, radar; baixar PNG |
+| Gráficos de funções | ```` ```grafico ```` com `{"tipo":"funcao","funcoes":["x^2-5*x+6"],"intervalo":[0,5],"pontos":[{"x":2,"y":0,"nome":"raiz"}]}` | curvas, assíntotas, raízes e vértices marcados |
+| Diagramas | ```` ```mermaid ```` | fluxogramas, sequências, linhas do tempo; baixar SVG |
+| Figuras técnicas | ```` ```svg ```` | desenho como imagem (scripts nunca rodam); baixar SVG |
+| Imagens | `![descrição](endereço)` | clique para ampliar; no modo Agente, arquivos da pasta (ex.: gráficos do matplotlib) |
+
+- Cada gráfico, diagrama ou figura tem os botões **Código** (ver o que o modelo escreveu), **Copiar código** e **Baixar**.
+- Valores em dinheiro ("R$ 10") não são confundidos com fórmulas.
+- Ao baixar a resposta em Word, PDF etc., fórmulas e gráficos saem como texto (o código LaTeX/JSON).
+
+## Ditado por voz
+
+O botão de **microfone**, ao lado do Enviar, transforma fala em texto no campo de mensagem (português do Brasil). Clique para começar e de novo para parar; enviar também encerra o ditado.
+
+- **Chrome, Edge e Safari** (computador e celular): reconhecimento do próprio navegador, com o texto aparecendo enquanto você fala. Precisa do endereço `https://` (acesso de qualquer lugar ou site) ou de `http://127.0.0.1`.
+- **Firefox, Brave e outros**: o áudio é gravado e transcrito no servidor pelo Whisper da Groq, com a chave da Groq já configurada (até 5 minutos por vez; o áudio não fica salvo).
+- Comandos falados: "vírgula", "ponto final", "ponto de interrogação", "ponto de exclamação", "dois pontos", "ponto e vírgula", "nova linha", "novo parágrafo".
+
 ## Recursos
 
 - Conversas múltiplas salvas em `data/chats/` (JSON), com busca, fixar, renomear, excluir e baixar (Markdown, Word, LibreOffice, PDF, .zip de códigos).
@@ -200,6 +225,8 @@ O botão **Internet** (globo), ao lado do Esforço na barra de mensagem, deixa o
 - Exibe o raciocínio dos modelos que o fornecem (ex.: gpt-oss, Qwen) e qual modelo atendeu no modo `auto`.
 - Esforço de raciocínio por modelo (Baixo, Médio, Alto… até Ultra no ChatGPT).
 - Acesso à internet: pesquisa e leitura de páginas, PDFs e documentos, com links citados.
+- Fórmulas, gráficos (dados e funções), diagramas, figuras técnicas e imagens nas respostas.
+- Ditado por voz no campo de mensagem.
 - Editar uma pergunta e reenviar; refazer a última resposta (inclusive com outro modelo).
 - Anexos (até 20 por mensagem, 50 MB cada): PDF (com OCR), Office, LibreOffice, imagens, código e .zip. O texto é extraído no servidor e o progresso ("Lendo…", "Reconhecendo o texto…") aparece na conversa.
 - Modo programador e downloads de código, documentos e projetos.
@@ -261,6 +288,7 @@ CasaGPT/
 │   │   ├── agent.js       # ciclo do modo Agente (chamada de ferramentas)
 │   │   ├── agentTools.js  # ferramentas: arquivos, comandos, documentos, downloads
 │   │   ├── web.js         # internet: pesquisa (DuckDuckGo/Bing), leitura de páginas e bloqueio da rede local
+│   │   ├── formatPrompt.js # instruções de fórmulas, gráficos, diagramas e figuras enviadas aos modelos
 │   │   ├── workspace.js   # pasta de trabalho de cada conversa (caminhos confinados)
 │   │   ├── sandbox.js     # execução de comandos no sandbox do macOS
 │   │   └── storage.js     # gravação das conversas
@@ -270,6 +298,10 @@ CasaGPT/
 │   ├── AgentUI.jsx        # lista de ações e painel Arquivos do modo Agente
 │   ├── ModelPicker.jsx
 │   ├── EffortPicker.jsx   # botão Esforço da barra de mensagem
+│   ├── VoiceButton.jsx    # ditado por voz (navegador ou Whisper da Groq)
+│   ├── RichBlocks.jsx     # gráficos, diagramas, figuras, fórmulas em bloco e imagens
+│   ├── chartSpec.js       # leitura do bloco ```grafico e cálculo das funções
+│   ├── mathText.js        # prepara as fórmulas (\( \), \[ \], align…) para o KaTeX
 │   ├── ConnectScreen.jsx  # tela de conexão do site
 │   ├── LoginScreen.jsx    # tela de login
 │   ├── SettingsModal.jsx

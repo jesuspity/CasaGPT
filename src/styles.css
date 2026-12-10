@@ -679,3 +679,52 @@ a.icon-button { text-decoration: none; }
   .web-toggle { padding: 5px 7px; }
   .web-toggle span { display: none; }
 }
+
+/* v3.7 — fórmulas, gráficos, diagramas, figuras e imagens */
+.visual-frame .visual-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; letter-spacing: .02em; }
+.visual-frame .code-buttons { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+.visual-body { padding: 12px 14px; background: var(--panel); }
+.visual-body[hidden] { display: none; }
+.visual-pending { display: flex; align-items: center; gap: 8px; min-height: 64px; color: var(--muted); font-size: 13px; }
+.visual-error { display: flex; align-items: center; gap: 7px; padding: 9px 14px; color: #f2a7a9; background: rgba(229, 72, 77, .1); font-size: 12px; }
+:root[data-theme='light'] .visual-error { color: #b4232a; }
+.chart-wrap { position: relative; height: 340px; }
+.chart-wrap.pie { height: 320px; max-width: 520px; margin: 0 auto; }
+.chart-wrap[hidden] { display: none; }
+.mermaid-view { display: flex; justify-content: center; overflow-x: auto; }
+.mermaid-view svg { max-width: 100%; height: auto; }
+.svg-figure { display: flex; justify-content: center; padding: 14px; border-radius: 8px; background: #fff; }
+.svg-figure img { display: block; width: 100%; max-width: 640px; height: auto; cursor: zoom-in; }
+.math-block { position: relative; margin: 12px 0; padding: 10px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--panel) 70%, transparent); }
+.math-block-body .katex-display { margin: .4em 0; }
+.math-block-tools { position: absolute; top: 4px; right: 6px; display: inline-flex; align-items: center; gap: 2px; color: var(--muted); opacity: 0; transition: opacity .15s; }
+.math-block:hover .math-block-tools, .math-block:focus-within .math-block-tools { opacity: 1; }
+.math-block-tools .code-copy { color: var(--muted); }
+.markdown-body .katex { font-size: 1.08em; }
+.markdown-body .katex-display > .katex { white-space: nowrap; }
+.markdown-body .katex .boxed, .markdown-body .katex .fbox { border-color: var(--accent) !important; }
+.md-image { display: block; margin: 12px 0; }
+.md-image img { display: block; max-width: 100%; max-height: 460px; border-radius: 10px; border: 1px solid var(--border); background: #fff; cursor: zoom-in; object-fit: contain; }
+.md-image-caption { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
+.image-fallback { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--muted); font-size: 12px; }
+.lightbox { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; background: rgba(8, 10, 14, .88); cursor: zoom-out; }
+.lightbox img { max-width: 100%; max-height: calc(100vh - 90px); border-radius: 8px; object-fit: contain; cursor: default; }
+.lightbox img.on-white { padding: 16px; background: #fff; }
+.lightbox-bar { display: flex; align-items: center; gap: 14px; max-width: 100%; color: #e8eaee; font-size: 13px; cursor: default; }
+.lightbox-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lightbox-bar a { display: inline-flex; align-items: center; gap: 5px; color: #cbbcff; white-space: nowrap; }
+.lightbox-bar button { display: inline-flex; padding: 5px; border: 0; border-radius: 6px; color: #e8eaee; background: rgba(255,255,255,.1); cursor: pointer; }
+@media (max-width: 700px) {
+  .chart-wrap { height: 280px; }
+  .visual-frame .code-toolbar { flex-wrap: wrap; gap: 4px; }
+  .md-image img { max-height: 360px; }
+}
+
+/* v3.7 — ditado por voz */
+.voice-button { display: grid; place-items: center; width: 33px; height: 33px; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--muted); background: transparent; cursor: pointer; transition: .16s ease; }
+.voice-button:hover:not(:disabled) { color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); }
+.voice-button:disabled { opacity: .45; cursor: default; }
+.voice-button.active { color: #fff; border-color: transparent; background: #e5484d; animation: voice-pulse 1.4s ease-out infinite; }
+.voice-button.transcribing { color: var(--accent); }
+@keyframes voice-pulse { 0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, .45); } 70% { box-shadow: 0 0 0 9px rgba(229, 72, 77, 0); } 100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0); } }
+.dictation-live { display: flex; align-items: center; gap: 8px; margin: 2px 4px 6px; color: var(--muted); font-size: 13px; font-style: italic; }

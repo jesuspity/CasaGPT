@@ -1,5 +1,17 @@
 # Histórico de versões
 
+## 3.7.0 — fórmulas, gráficos, figuras, imagens e ditado por voz
+
+- **Fórmulas e equações**: além de `$…$` e `$$…$$`, agora aparecem os formatos que o ChatGPT e outros modelos costumam usar (`\( … \)`, `\[ … \]`, `\begin{align}`, `$$` numa linha só, blocos ```` ```math ````). Passo a passo alinhado, resultado em destaque (`\boxed`), química (`\ce{H2O}`) e atalhos como `\sen`, `\tg` e `\R`. Valores em dinheiro ("R$ 10 e R$ 20") não viram mais fórmula.
+- **Gráficos** (bloco ```` ```grafico ````): linha, barras, barras horizontais, área, pizza, rosca, dispersão e radar, e **gráficos de funções** (ex.: `x^2-5*x+6`, `sen(x)`) com raízes, vértices e interseções marcados. Aceita nomes em português ou inglês e o formato do Chart.js. Botões para baixar em PNG e ver o código.
+- **Diagramas** (bloco ```` ```mermaid ````): fluxogramas, sequências, linhas do tempo, mapas mentais. Baixar em SVG.
+- **Figuras e esquemas técnicos** (bloco ```` ```svg ````): geometria, diagrama de corpo livre, vigas, circuitos simples. A figura vira imagem: scripts dentro dela nunca rodam.
+- **Imagens** na resposta (`![descrição](endereço)`): carregam sem revelar o endereço do Casa GPT ao site de origem; clique para ampliar; aviso quando a imagem não abre. No modo Agente, imagens e gráficos gerados na pasta (ex.: matplotlib) aparecem na conversa.
+- Leitura de páginas da internet passa a trazer as imagens com descrição (sem ícones e rastreadores), para o modelo poder mostrá-las.
+- Os modelos recebem instruções curtas sobre esses formatos (todos os provedores).
+- **Ditado por voz**: botão de microfone ao lado do Enviar. Usa o reconhecimento de voz do navegador (Chrome, Edge, Safari) com o texto aparecendo ao vivo; comandos falados "vírgula", "ponto final", "ponto de interrogação", "nova linha", "novo parágrafo". Em navegadores sem esse recurso (Firefox, Brave), grava e transcreve no servidor com o Whisper da Groq, usando a chave já configurada.
+- Bibliotecas de gráficos, cálculo e diagramas só carregam quando uma resposta usa esses recursos.
+
 ## 3.6.0 — acesso à internet
 
 - Novo botão **Internet** (globo) na barra de mensagem, ao lado do Esforço: com ele ligado, o modelo pesquisa na internet e lê páginas, PDFs e documentos do Office para responder, citando os links usados.

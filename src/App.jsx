@@ -10,6 +10,7 @@ import MarkdownMessage from './MarkdownMessage.jsx';
 import { extractCodeBlocks } from './codefiles.js';
 import ModelPicker from './ModelPicker.jsx';
 import EffortPicker, { effortLabel } from './EffortPicker.jsx';
+import VoiceButton, { joinDictation } from './VoiceButton.jsx';
 import SettingsModal from './SettingsModal.jsx';
 import ConnectScreen from './ConnectScreen.jsx';
 import LoginScreen from './LoginScreen.jsx';
@@ -125,6 +126,8 @@ export default function App() {
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
+  const [dictationInterim, setDictationInterim] = useState('');
+  const voiceRef = useRef(null);
   const [attachments, setAttachments] = useState([]);
   const [selectedModel, setSelectedModel] = useState(() => storage('casa-gpt-model', ''));
   // Esforço de raciocínio escolhido para cada modelo ({ "provedor::modelo": "high" }).
@@ -410,7 +413,9 @@ export default function App() {
   }
 
   async function sendMessage(textOverride) {
-    const text = (textOverride ?? draft).trim();
+    // Se o ditado estiver ligado, para e inclui o trecho que ainda estava sendo reconhecido.
+    const spoken = textOverride === undefined ? voiceRef.current?.stopAndFlush?.() || '' : '';
+    const text = (textOverride ?? joinDictation(draft, spoken)).trim();
     if ((!text && !attachments.length) || sending) return;
     if (!selectedModel) { openSettings(); notify('Selecione um modelo ou ative um provedor.'); return; }
     let chatId = activeId;
@@ -647,7 +652,7 @@ export default function App() {
                           <textarea autoFocus value={editValue} onChange={e => setEditValue(e.target.value)} rows={Math.min(10, editValue.split('\n').length + 1)} />
                           <div><button className="secondary-button" onClick={() => setEditing(null)}>Cancelar</button><button className="primary-button" onClick={() => submitEdit(message)}>Enviar</button></div>
                         </div>
-                      ) : message.text ? <MarkdownMessage content={message.text} /> : null}
+                      ) : message.text ? <MarkdownMessage content={message.text} chatId={activeId} /> : null}
                       {message.files?.length > 0 && (
                         <div className="message-files">
                           {message.files.map((file, i) => file.kind === 'image' && file.stored && activeId
@@ -679,7 +684,7 @@ export default function App() {
                     <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}{currentEffort && !streaming.effortIgnored ? ` · esforço ${effortLabel(currentEffort).toLowerCase()}` : ''}{webOn ? ' · internet' : ''}</span><span>gerando…</span></div>
                     <Reasoning text={streaming.reasoning} live={!streaming.text && !streaming.steps.length} />
                     <ToolSteps steps={streaming.steps} live />
-                    {streaming.text && <MarkdownMessage content={streaming.text} />}
+                    {streaming.text && <MarkdownMessage content={streaming.text} chatId={activeId} streaming />}
                     {(!streaming.text || streaming.status) && <div className="thinking-label"><span className="thinking-pulse" /> {streaming.status || (streaming.steps.some(st => st.status === 'running') ? (streaming.steps.some(st => st.status === 'running' && ['web_search', 'read_url'].includes(st.name)) ? 'Pesquisando na internet…' : 'Trabalhando na pasta…') : streaming.steps.length ? 'Analisando o resultado…' : streaming.reasoning ? 'Raciocinando…' : 'Pensando…')}</div>}
                   </div>
                 </article>
@@ -704,6 +709,7 @@ export default function App() {
                 ))}
               </div>
             )}
+            {dictationInterim && <div className="dictation-live" aria-live="polite"><span className="thinking-pulse" /> {dictationInterim}</div>}
             <textarea
               ref={textareaRef}
               value={draft}
@@ -730,6 +736,8 @@ export default function App() {
               </div>
               <div className="composer-actions">
                 <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>
+                <VoiceButton ref={voiceRef} disabled={sending} notify={notify}
+                  onAppend={text => setDraft(current => joinDictation(current, text))} onInterim={setDictationInterim} />
                 {sending
                   ? <button className="send-button stop-button" onClick={stop} title="Interromper resposta"><Square size={14} fill="currentColor" /></button>
                   : <button className="send-button" onClick={() => sendMessage()} disabled={!selectedModel || (!draft.trim() && !attachments.length)} title="Enviar"><ArrowUp size={18} /></button>}
