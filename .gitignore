@@ -5,3 +5,4 @@ apis.json
 .env
 .DS_Store
 *.log
+backup-v*/

@@ -7,7 +7,8 @@ import {
 import MarkdownMessage from './MarkdownMessage.jsx';
 import ModelPicker from './ModelPicker.jsx';
 import SettingsModal from './SettingsModal.jsx';
-import { api, streamPost, formatTime, prettySize, groupChats } from './api.js';
+import ConnectScreen from './ConnectScreen.jsx';
+import { api, apiUrl, getServer, IS_HOSTED, OfflineError, streamPost, formatTime, prettySize, groupChats } from './api.js';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_FILES = 8;
@@ -60,6 +61,7 @@ export default function App() {
   const [editing, setEditing] = useState(null);
   const [editValue, setEditValue] = useState('');
   const [dragging, setDragging] = useState(false);
+  const [offline, setOffline] = useState(null);
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const scrollRef = useRef(null);
@@ -94,8 +96,12 @@ export default function App() {
         const preferred = [data.defaultModel, 'freellmapi::auto', 'openrouter::openrouter/free', 'groq::openai/gpt-oss-120b'];
         return preferred.map(key => data.models.find(m => m.key === key)).find(Boolean)?.key || data.models[0]?.key || current;
       });
+      setOffline(null);
+      return true;
     } catch (error) {
       setStatus(s => ({ ...s, loading: false, error: error.message }));
+      if (error instanceof OfflineError || IS_HOSTED) setOffline(error.message);
+      return false;
     }
   }, []);
 
@@ -108,7 +114,8 @@ export default function App() {
     }
   }, [notify]);
 
-  useEffect(() => { refreshStatus(); refreshChats(); }, [refreshStatus, refreshChats]);
+  const connect = useCallback(async () => { if (await refreshStatus()) refreshChats(); }, [refreshStatus, refreshChats]);
+  useEffect(() => { connect(); }, [connect]);
 
   // Atalhos: ⌘/Ctrl+K nova conversa, ⌘/Ctrl+, configurações.
   useEffect(() => {
@@ -326,6 +333,8 @@ export default function App() {
   const lastAssistantIndex = messages.map(m => m.role).lastIndexOf('assistant');
   const enabledProviders = status.providers.filter(p => p.ok);
 
+  if (offline) return <ConnectScreen error={offline} checking={status.loading} onRetry={connect} />;
+
   return (
     <div className="app-shell"
       onDragOver={e => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDragging(true); } }}
@@ -372,7 +381,7 @@ export default function App() {
                         <div className="chat-context-menu" onClick={e => e.stopPropagation()}>
                           <button onClick={() => { setMenuChat(null); togglePin(chat); }}>{chat.pinned ? <><PinOff size={14} /> Desafixar</> : <><Pin size={14} /> Fixar</>}</button>
                           <button onClick={() => { setMenuChat(null); setRenaming(chat.id); setRenameValue(chat.title); }}><Pencil size={14} /> Renomear</button>
-                          <a href={`/api/chats/${chat.id}/export`} onClick={() => setMenuChat(null)}><Download size={14} /> Exportar (.md)</a>
+                          <a href={apiUrl(`/chats/${chat.id}/export`)} onClick={() => setMenuChat(null)}><Download size={14} /> Exportar (.md)</a>
                           <button className="danger-item" onClick={() => { setMenuChat(null); deleteChat(chat.id); }}><Trash2 size={14} /> Excluir</button>
                         </div>
                       )}
@@ -394,7 +403,7 @@ export default function App() {
             <Settings2 size={15} />
           </button>
           <div className="sidebar-footer">
-            <span>CASA GANZÁ · LOCAL</span>
+            <span title={IS_HOSTED ? `Conectado ao programa em ${getServer()}` : 'Rodando no seu computador'}>{IS_HOSTED ? 'SITE · PROGRAMA LOCAL' : 'CASA GANZÁ · LOCAL'}</span>
             <button className="icon-button small" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Alternar tema">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
           </div>
         </div>
@@ -412,7 +421,7 @@ export default function App() {
           </div>
           <div className="topbar-title">{activeChat?.title || (activeId ? 'Conversa' : '')}</div>
           <div className="topbar-right">
-            {activeId && <a className="icon-button" href={`/api/chats/${activeId}/export`} title="Exportar conversa"><Download size={17} /></a>}
+            {activeId && <a className="icon-button" href={apiUrl(`/chats/${activeId}/export`)} title="Exportar conversa"><Download size={17} /></a>}
             <button className="icon-button" onClick={newChat} title="Nova conversa"><Plus size={18} /></button>
             <button className="icon-button" onClick={() => setSettingsOpen(true)} title="Configurações (⌘ ,)"><Settings2 size={17} /></button>
           </div>
@@ -455,7 +464,7 @@ export default function App() {
                       {message.files?.length > 0 && (
                         <div className="message-files">
                           {message.files.map((file, i) => file.kind === 'image' && file.stored && activeId
-                            ? <a key={i} href={`/api/chats/${activeId}/files/${file.stored}`} target="_blank" rel="noreferrer" className="message-image"><img src={`/api/chats/${activeId}/files/${file.stored}`} alt={file.name} /></a>
+                            ? <a key={i} href={apiUrl(`/chats/${activeId}/files/${file.stored}`)} target="_blank" rel="noreferrer" className="message-image"><img src={apiUrl(`/chats/${activeId}/files/${file.stored}`)} alt={file.name} /></a>
                             : <span className="message-file" key={i} title={file.note || ''}>{fileIcon(file)}{file.name}{file.note && <AlertCircle size={12} className="warn" />}</span>)}
                         </div>
                       )}
@@ -519,7 +528,8 @@ export default function App() {
                 <input ref={fileInputRef} type="file" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
                 <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= MAX_FILES || sending} title="Anexar arquivos (imagens, PDF, Word, texto, código)"><Paperclip size={17} /><span>Anexar</span></button>
                 <span className="composer-divider" />
-                <span className="model-hint"><span className={`model-status-dot ${currentModel ? '' : 'off'}`} />{currentModel ? `${currentModel.providerName} · ${currentModel.name}` : 'Selecione um modelo no topo'}</span>
+                <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
+                  onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => setSettingsOpen(true)} />
               </div>
               <div className="composer-actions">
                 <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>

@@ -14,7 +14,42 @@ const HOST = process.env.HOST || '127.0.0.1';
 
 const app = express();
 app.disable('x-powered-by');
+
+// ---------- Segurança: quem pode falar com o programa local ----------
+// O site público (GitHub Pages) conversa com este servidor pelo navegador. Só origens
+// da lista podem usar a API; qualquer outro site recebe 403, mesmo em POSTs simples.
+const BUILTIN_ORIGINS = [
+  'https://jesuspity.github.io',
+  `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`,
+  'http://127.0.0.1:5173', 'http://localhost:5173'
+];
+function allowedOrigins() {
+  const extra = [...(getSettings().allowedOrigins || []), ...String(process.env.CASA_ALLOWED_ORIGINS || '').split(',')];
+  return new Set([...BUILTIN_ORIGINS, ...extra].map(o => String(o).trim().replace(/\/+$/, '')).filter(Boolean));
+}
+const LOCAL_HOSTS = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+app.use((req, res, next) => {
+  // Bloqueia DNS rebinding: o servidor só responde quando acessado como localhost.
+  if (HOST === '127.0.0.1' && !LOCAL_HOSTS.test(req.headers.host || '')) return res.status(403).json({ error: 'Host não permitido.' });
+  const origin = req.headers.origin;
+  if (origin) {
+    if (!allowedOrigins().has(origin)) return res.status(403).json({ error: `Origem não autorizada: ${origin}. Adicione-a em Configurações → Geral.` });
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    if (req.headers['access-control-request-private-network']) res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    res.setHeader('Access-Control-Max-Age', '600');
+  }
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  next();
+});
+
 app.use(express.json({ limit: '4mb' }));
+
+app.get('/api/ping', (_req, res) => res.json({ app: 'casa-gpt', version: VERSION }));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 8 } });
 
@@ -46,15 +81,19 @@ function makeTitle(text, files) {
 app.get('/api/status', wrap(async (req, res) => {
   const { models, providers } = await listAllModels({ force: req.query.force === '1' });
   const settings = getSettings();
-  res.json({ version: VERSION, models, providers, defaultModel: settings.defaultModel, favorites: settings.favorites || [] });
+  res.json({ version: VERSION, builtinOrigins: BUILTIN_ORIGINS, models, providers, defaultModel: settings.defaultModel, favorites: settings.favorites || [] });
 }));
 
 app.get('/api/settings', (_req, res) => res.json(publicSettings()));
 
 app.put('/api/settings', wrap(async (req, res) => {
-  const allowed = ['apisFile', 'systemPrompt', 'temperature', 'maxTokens', 'historyLimit', 'defaultModel', 'favorites', 'providers'];
+  const allowed = ['apisFile', 'systemPrompt', 'temperature', 'maxTokens', 'historyLimit', 'defaultModel', 'favorites', 'providers', 'allowedOrigins'];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([key]) => allowed.includes(key)));
   if (patch.apisFile) patch.apisFile = path.resolve(String(patch.apisFile).trim());
+  if (patch.allowedOrigins !== undefined) {
+    patch.allowedOrigins = (Array.isArray(patch.allowedOrigins) ? patch.allowedOrigins : String(patch.allowedOrigins).split(/[\s,]+/))
+      .map(o => String(o).trim().replace(/\/+$/, '')).filter(o => /^https?:\/\/[^/]+$/.test(o));
+  }
   saveSettings(patch);
   if (patch.providers || patch.apisFile) clearModelCache();
   res.json(publicSettings());
@@ -224,5 +263,6 @@ if (fs.existsSync(DIST)) {
 app.listen(PORT, HOST, () => {
   console.log(`\nCasa GPT ${VERSION} rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   const enabled = getSettings().providers.filter(p => p.enabled).map(p => p.name);
+  console.log(`Site: https://jesuspity.github.io/CasaGPT/ (conecta neste programa)`);
   console.log(`Provedores ativos: ${enabled.join(', ') || 'nenhum (configure em ⚙ Configurações)'}\n`);
 });

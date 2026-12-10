@@ -145,6 +145,7 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
         maxTokens: settings.maxTokens,
         historyLimit: settings.historyLimit,
         defaultModel: settings.defaultModel,
+        allowedOrigins: String(settings.allowedOriginsText ?? (settings.allowedOrigins || []).join('\n')),
         providers: settings.providers.map(p => ({ ...p, apiKey: p.apiKey === '__keep__' ? '__keep__' : String(p.apiKey || '').trim() }))
       };
       const saved = await api('/settings', { method: 'PUT', json: body });
@@ -210,6 +211,10 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
                   <option value="">— último usado —</option>
                   {models.map(m => <option key={m.key} value={m.key}>{m.providerName} · {m.name}</option>)}
                 </select>
+              </label>
+              <label className="field"><span>Sites autorizados a usar este programa</span>
+                <textarea rows={3} value={settings.allowedOriginsText ?? (settings.allowedOrigins || []).join('\n')} onChange={e => patch({ allowedOriginsText: e.target.value })} placeholder="https://meu-dominio.com" />
+                <small>Já autorizados sempre: {(status.builtinOrigins || []).join(', ')}. Adicione outros endereços (um por linha) só se você hospedar a interface em outro lugar.</small>
               </label>
               <label className="field"><span>Instruções do sistema (prompt)</span><textarea rows={6} value={settings.systemPrompt} onChange={e => patch({ systemPrompt: e.target.value })} /></label>
               <div className="field-row three">

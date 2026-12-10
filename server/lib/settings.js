@@ -72,6 +72,7 @@ function defaultSettings() {
     historyLimit: 40,
     defaultModel: '',
     favorites: [],
+    allowedOrigins: [],
     providers: []
   };
 }

@@ -1,3 +1,30 @@
+// Quando a interface é aberta pelo próprio programa (localhost), usa caminhos relativos.
+// Quando é aberta pelo site (GitHub Pages), conversa com o programa local pelo endereço salvo.
+export const DEFAULT_SERVER = 'http://127.0.0.1:3210';
+export const IS_HOSTED = !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(window.location.hostname);
+export const DOWNLOAD_URL = 'https://github.com/jesuspity/CasaGPT/archive/refs/heads/main.zip';
+export const REPO_URL = 'https://github.com/jesuspity/CasaGPT';
+
+export function getServer() {
+  if (!IS_HOSTED) return '';
+  try { return localStorage.getItem('casa-gpt-server') || DEFAULT_SERVER; } catch { return DEFAULT_SERVER; }
+}
+export function setServer(url) {
+  try { localStorage.setItem('casa-gpt-server', String(url || '').trim().replace(/\/+$/, '') || DEFAULT_SERVER); } catch { /* ignore */ }
+}
+export const apiUrl = path => `${getServer()}/api${path}`;
+
+export class OfflineError extends Error {}
+
+async function doFetch(path, init) {
+  try {
+    return await fetch(apiUrl(path), init);
+  } catch (error) {
+    if (error.name === 'AbortError') throw error;
+    throw new OfflineError('Não foi possível falar com o programa Casa GPT no seu computador.');
+  }
+}
+
 export async function api(path, options = {}) {
   const init = { ...options };
   if (init.json !== undefined) {
@@ -5,7 +32,7 @@ export async function api(path, options = {}) {
     init.headers = { 'Content-Type': 'application/json', ...(init.headers || {}) };
     delete init.json;
   }
-  const response = await fetch(`/api${path}`, init);
+  const response = await doFetch(path, init);
   const contentType = response.headers.get('content-type') || '';
   const payload = contentType.includes('application/json') ? await response.json() : null;
   if (!response.ok) throw new Error(payload?.error || `Erro HTTP ${response.status}`);
@@ -14,7 +41,7 @@ export async function api(path, options = {}) {
 
 /** Faz POST e lê a resposta em streaming (eventos "data: {...}"). */
 export async function streamPost(path, body, { signal, onEvent }) {
-  const response = await fetch(`/api${path}`, { method: 'POST', body, signal });
+  const response = await doFetch(path, { method: 'POST', body, signal });
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => null);
     throw new Error(payload?.error || `Erro HTTP ${response.status}`);

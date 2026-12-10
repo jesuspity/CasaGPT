@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, ChevronDown, RefreshCw, Search, Star } from 'lucide-react';
 
-export default function ModelPicker({ status, selected, onSelect, favorites, onToggleFavorite, onRefresh, onOpenSettings }) {
+export default function ModelPicker({ status, selected, onSelect, favorites, onToggleFavorite, onRefresh, onOpenSettings, variant = 'top' }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const wrapRef = useRef(null);
@@ -38,17 +38,25 @@ export default function ModelPicker({ status, selected, onSelect, favorites, onT
   const failing = (status.providers || []).filter(p => !p.ok);
 
   return (
-    <div className="model-select-wrap" ref={wrapRef}>
-      <button className="model-select" onClick={() => setOpen(o => !o)} title={current ? `${current.providerName} · ${current.id}` : ''}>
-        <span className={`model-status-dot ${models.length ? '' : 'off'}`} />
-        <span className="model-select-label">
-          <strong>{current?.name || (status.loading ? 'Carregando modelos…' : models.length ? 'Selecionar modelo' : 'Nenhum modelo')}</strong>
-          {current && <small>{current.providerName}</small>}
-        </span>
-        <ChevronDown size={14} />
-      </button>
+    <div className={`model-select-wrap ${variant === 'composer' ? 'composer-picker' : ''}`} ref={wrapRef}>
+      {variant === 'composer' ? (
+        <button className="model-hint-button" onClick={() => setOpen(o => !o)} title="Trocar modelo">
+          <span className={`model-status-dot ${current ? '' : 'off'}`} />
+          <span className="model-hint-text">{current ? `${current.providerName} · ${current.name}` : 'Selecionar modelo'}</span>
+          <ChevronDown size={13} />
+        </button>
+      ) : (
+        <button className="model-select" onClick={() => setOpen(o => !o)} title={current ? `${current.providerName} · ${current.id}` : ''}>
+          <span className={`model-status-dot ${models.length ? '' : 'off'}`} />
+          <span className="model-select-label">
+            <strong>{current?.name || (status.loading ? 'Carregando modelos…' : models.length ? 'Selecionar modelo' : 'Nenhum modelo')}</strong>
+            {current && <small>{current.providerName}</small>}
+          </span>
+          <ChevronDown size={14} />
+        </button>
+      )}
       {open && (
-        <div className="model-menu">
+        <div className={`model-menu ${variant === 'composer' ? 'model-menu-up' : ''}`}>
           <div className="model-search">
             <Search size={14} />
             <input ref={inputRef} value={query} onChange={e => setQuery(e.target.value)} placeholder={`Buscar entre ${models.length} modelos`} />

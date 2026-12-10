@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 3.0.0 — site no GitHub Pages + programa local
+
+- Site público em https://jesuspity.github.io/CasaGPT/ que troca mensagens com o programa rodando no seu computador (http://127.0.0.1:3210). Conversas, arquivos e chaves continuam só na sua máquina.
+- Tela de conexão no site: baixar o programa, iniciar e informar o endereço local.
+- Segurança: o programa só aceita pedidos de origens autorizadas (o site oficial e o próprio localhost); demais sites recebem 403. Proteção contra DNS rebinding e suporte a Private Network Access do Chrome.
+- Lista de sites autorizados editável em Configurações → Geral.
+- Seletor de modelo também na barra de mensagem.
+- Código hospedado em https://github.com/jesuspity/CasaGPT com publicação automática do site (GitHub Actions).
+- Versão 2 preservada em `backup-v2/` e na tag `v2.0.0`.
+
 ## 2.0.0 — provedores diretos, sem OpenCode
 
 - O backend conversa diretamente com APIs compatíveis com OpenAI; não depende mais do OpenCode.

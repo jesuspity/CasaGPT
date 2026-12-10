@@ -1,8 +1,52 @@
-# Casa GPT v2
+# Casa GPT v3
 
-Interface local de chat, no estilo ChatGPT, que conversa **diretamente** com vários provedores de IA. Roda no seu computador em uma única porta (`http://127.0.0.1:3210`).
+Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros).
 
-> A versão 1 (baseada no OpenCode) está preservada na pasta [`backup-v1/`](backup-v1/).
+**Duas formas de abrir, o mesmo programa:**
+
+| | Endereço | Onde roda |
+|---|---|---|
+| 🌐 Site | **https://jesuspity.github.io/CasaGPT/** | A interface vem do GitHub Pages e troca mensagens com o programa no seu computador |
+| 💻 Local | http://127.0.0.1:3210 | Interface e programa no seu computador |
+
+Em ambos os casos, **conversas, anexos e chaves de API ficam só no seu computador**. O site é apenas a janela: ele fala com `http://127.0.0.1:3210` direto do seu navegador, sem passar por nenhum servidor na internet.
+
+```text
+Navegador (site no GitHub Pages)
+        │  fetch http://127.0.0.1:3210/api/...
+        ▼
+Programa Casa GPT (Node.js, no seu computador) ── chaves do apis.json
+        │
+        ▼
+FreeLLM API · OpenRouter · Groq · Google AI Studio · Ollama · ...
+```
+
+> Versões anteriores: tags [`v1.0.0`](https://github.com/jesuspity/CasaGPT/tree/v1.0.0) e [`v2.0.0`](https://github.com/jesuspity/CasaGPT/tree/v2.0.0) no GitHub (e pastas locais `backup-v1/`, `backup-v2/`).
+
+## Usar pelo site
+
+1. Baixe o programa ([.zip](https://github.com/jesuspity/CasaGPT/archive/refs/heads/main.zip)) ou `git clone https://github.com/jesuspity/CasaGPT.git`.
+2. Coloque seu `apis.json` na pasta (veja abaixo) e inicie: `start.command` (macOS), `start.bat` (Windows) ou `npm install && npm run app`.
+3. Abra https://jesuspity.github.io/CasaGPT/. Se o navegador perguntar sobre acesso à rede local, clique em **Permitir**.
+
+Navegadores: Chrome, Edge, Brave e Firefox funcionam. O **Safari** bloqueia sites HTTPS de acessar `127.0.0.1`; nele, use o endereço local.
+
+### Segurança
+
+O programa só aceita pedidos vindos do site oficial e do próprio `localhost`. Qualquer outro site que tente usar seu programa recebe **403**. Se você hospedar a interface em outro domínio, autorize-o em **Configurações → Geral → Sites autorizados** ou com `CASA_ALLOWED_ORIGINS=https://meu.site npm start`.
+
+### Formato do `apis.json`
+
+```json
+{
+  "openrouter": { "api_key": "sk-or-..." },
+  "groq": { "api_key": "gsk_..." },
+  "google_ai_studio": { "api_key": "..." },
+  "freellmapi": { "api_key": "freellmapi-..." }
+}
+```
+
+O arquivo está no `.gitignore` e nunca é enviado ao GitHub.
 
 ## Provedores suportados
 
@@ -48,8 +92,7 @@ Ou pelo terminal:
 
 ```bash
 npm install
-npm run build
-npm start
+npm run app
 ```
 
 Abra http://127.0.0.1:3210.
@@ -75,7 +118,8 @@ Por padrão o servidor escuta só em `127.0.0.1`. Para abrir na rede local (ex.:
 ```text
 CasaGPT/
 ├── apis.json              # suas chaves (não versionar)
-├── backup-v1/             # versão 1 preservada
+├── backup-v1/, backup-v2/ # versões anteriores (só locais; no GitHub, tags v1.0.0 e v2.0.0)
+├── .github/workflows/pages.yml  # publica o site no GitHub Pages
 ├── data/                  # conversas, anexos e settings.json (criado automaticamente)
 ├── server/
 │   ├── index.js           # API HTTP + streaming
@@ -87,6 +131,7 @@ CasaGPT/
 ├── src/                   # interface React
 │   ├── App.jsx
 │   ├── ModelPicker.jsx
+│   ├── ConnectScreen.jsx  # tela de conexão do site
 │   ├── SettingsModal.jsx
 │   ├── MarkdownMessage.jsx
 │   ├── api.js

@@ -1,8 +1,8 @@
 {
   "name": "casa-gpt",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Casa GPT v2 — chatbot local com vários provedores de IA (FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros)",
+  "description": "Casa GPT v3 — chatbot local com vários provedores de IA (FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros)",
   "type": "module",
   "engines": {
     "node": ">=20.19.0"
