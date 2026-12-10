@@ -14,15 +14,37 @@ export function setServer(url) {
 }
 export const apiUrl = path => `${getServer()}/api${path}`;
 
-export class OfflineError extends Error {}
+// Sessão: o token fica no navegador (um por endereço de servidor).
+const tokenKey = () => `casa-gpt-token:${getServer() || 'local'}`;
+export function getToken() {
+  try { return localStorage.getItem(tokenKey()) || ''; } catch { return ''; }
+}
+export function setToken(token) {
+  try { token ? localStorage.setItem(tokenKey(), token) : localStorage.removeItem(tokenKey()); } catch { /* ignore */ }
+}
+/** URL para <img>/<a> (não enviam cabeçalhos): leva o token na query. */
+export const fileUrl = path => `${apiUrl(path)}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(getToken())}`;
 
-async function doFetch(path, init) {
+export class OfflineError extends Error {}
+export class AuthError extends Error {}
+
+async function doFetch(path, init = {}) {
+  const token = getToken();
+  const headers = { ...(init.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  let response;
   try {
-    return await fetch(apiUrl(path), init);
+    response = await fetch(apiUrl(path), { ...init, headers });
   } catch (error) {
     if (error.name === 'AbortError') throw error;
     throw new OfflineError('Não foi possível falar com o programa Casa GPT no seu computador.');
   }
+  if (response.status === 401 && !path.startsWith('/auth/login')) {
+    setToken('');
+    if (token) window.dispatchEvent(new Event('casa-gpt-logout'));
+    const payload = await response.json().catch(() => null);
+    throw new AuthError(payload?.error || 'Sessão expirada. Entre novamente.');
+  }
+  return response;
 }
 
 export async function api(path, options = {}) {

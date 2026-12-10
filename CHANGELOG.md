@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 3.1.0 — login com usuário e senha
+
+- Tela de login: todo acesso (local ou pelo site) exige usuário e senha.
+- Usuários em `users.json` na pasta do programa (fora do Git), editável a qualquer momento; mudanças valem no próximo login, sem reiniciar.
+- Trocar a senha ou remover um usuário encerra as sessões abertas dele.
+- Cada usuário vê apenas as próprias conversas; só administradores (`"admin": true`) alteram Configurações.
+- Sessões de 30 dias guardadas só como hash; bloqueio de 60 s após 5 senhas erradas.
+- Botão de sair e nome do usuário na barra lateral.
+
 ## 3.0.0 — site no GitHub Pages + programa local
 
 - Site público em https://jesuspity.github.io/CasaGPT/ que troca mensagens com o programa rodando no seu computador (http://127.0.0.1:3210). Conversas, arquivos e chaves continuam só na sua máquina.

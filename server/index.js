@@ -6,6 +6,7 @@ import { ROOT, listChats, getChat, saveChat, createChat, deleteChat, newId, uplo
 import { getSettings, saveSettings, publicSettings } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
 import { processUploads, toProviderMessage } from './lib/attachments.js';
+import { login, logout, authenticate, tokenFrom, loadUsers, USERS_FILE } from './lib/auth.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const DIST = path.join(ROOT, 'dist');
@@ -38,7 +39,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     if (req.headers['access-control-request-private-network']) res.setHeader('Access-Control-Allow-Private-Network', 'true');
     res.setHeader('Access-Control-Max-Age', '600');
@@ -50,6 +51,36 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '4mb' }));
 
 app.get('/api/ping', (_req, res) => res.json({ app: 'casa-gpt', version: VERSION }));
+
+// ---------- Login ----------
+app.post('/api/auth/login', (req, res) => {
+  try {
+    res.json(login(req.body?.username, req.body?.password, req.ip));
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+// Daqui em diante, toda rota /api exige um usuário autenticado.
+app.use('/api', (req, res, next) => {
+  const user = authenticate(tokenFrom(req));
+  if (!user) return res.status(401).json({ error: 'Faça login para continuar.', auth: true });
+  req.user = user;
+  next();
+});
+
+const requireAdmin = (req, res, next) => req.user?.admin ? next() : res.status(403).json({ error: 'Apenas administradores podem alterar as configurações.' });
+
+app.get('/api/auth/me', (req, res) => res.json({ user: req.user }));
+app.post('/api/auth/logout', (req, res) => { logout(tokenFrom(req)); res.json({ ok: true }); });
+
+// Cada usuário só acessa as próprias conversas; conversas antigas sem dono ficam com os administradores.
+function ownChat(req, id = req.params.id) {
+  const chat = getChat(id);
+  if (!chat) return null;
+  const mine = chat.owner ? chat.owner === req.user.username : req.user.admin;
+  return mine ? chat : null;
+}
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 8 } });
 
@@ -84,9 +115,15 @@ app.get('/api/status', wrap(async (req, res) => {
   res.json({ version: VERSION, builtinOrigins: BUILTIN_ORIGINS, models, providers, defaultModel: settings.defaultModel, favorites: settings.favorites || [] });
 }));
 
-app.get('/api/settings', (_req, res) => res.json(publicSettings()));
+app.get('/api/settings', requireAdmin, (_req, res) => res.json(publicSettings()));
 
 app.put('/api/settings', wrap(async (req, res) => {
+  // Favoritos podem ser alterados por qualquer usuário; o resto só por administradores.
+  if (!req.user.admin) {
+    if (Object.keys(req.body || {}).some(key => key !== 'favorites')) return res.status(403).json({ error: 'Apenas administradores podem alterar as configurações.' });
+    saveSettings({ favorites: Array.isArray(req.body.favorites) ? req.body.favorites.map(String) : [] });
+    return res.json({ ok: true });
+  }
   const allowed = ['apisFile', 'systemPrompt', 'temperature', 'maxTokens', 'historyLimit', 'defaultModel', 'favorites', 'providers', 'allowedOrigins'];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([key]) => allowed.includes(key)));
   if (patch.apisFile) patch.apisFile = path.resolve(String(patch.apisFile).trim());
@@ -99,7 +136,7 @@ app.put('/api/settings', wrap(async (req, res) => {
   res.json(publicSettings());
 }));
 
-app.post('/api/providers/test', wrap(async (req, res) => {
+app.post('/api/providers/test', requireAdmin, wrap(async (req, res) => {
   const draft = req.body || {};
   const saved = getSettings().providers.find(p => p.id === draft.id) || {};
   const provider = { ...saved, ...draft, apiKey: !draft.apiKey || draft.apiKey === '__keep__' ? saved.apiKey || '' : draft.apiKey };
@@ -111,21 +148,21 @@ app.post('/api/providers/test', wrap(async (req, res) => {
 
 // ---------- Conversas ----------
 
-app.get('/api/chats', (_req, res) => res.json({ chats: listChats() }));
+app.get('/api/chats', (req, res) => res.json({ chats: listChats(req.user) }));
 
 app.post('/api/chats', (req, res) => {
-  const chat = createChat(String(req.body?.title || 'Nova conversa').slice(0, 100));
+  const chat = createChat(String(req.body?.title || 'Nova conversa').slice(0, 100), req.user.username);
   res.json({ chat });
 });
 
 app.get('/api/chats/:id', (req, res) => {
-  const chat = getChat(req.params.id);
+  const chat = ownChat(req);
   if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
   res.json({ chat });
 });
 
 app.patch('/api/chats/:id', (req, res) => {
-  const chat = getChat(req.params.id);
+  const chat = ownChat(req);
   if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
   if (typeof req.body?.title === 'string') {
     const title = req.body.title.trim().slice(0, 100);
@@ -138,18 +175,20 @@ app.patch('/api/chats/:id', (req, res) => {
 });
 
 app.delete('/api/chats/:id', (req, res) => {
+  if (!ownChat(req)) return res.status(404).json({ error: 'Conversa não encontrada.' });
   deleteChat(req.params.id);
   res.json({ ok: true });
 });
 
 app.get('/api/chats/:id/files/:stored', (req, res) => {
+  if (!ownChat(req)) return res.status(404).end();
   const file = uploadPath(req.params.id, req.params.stored);
   if (!file || !fs.existsSync(file)) return res.status(404).end();
   res.sendFile(file);
 });
 
 app.get('/api/chats/:id/export', (req, res) => {
-  const chat = getChat(req.params.id);
+  const chat = ownChat(req);
   if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const lines = [`# ${chat.title}`, '', `_Exportado do Casa GPT em ${new Date().toLocaleString('pt-BR')}_`, ''];
   for (const m of chat.messages) {
@@ -165,7 +204,7 @@ app.get('/api/chats/:id/export', (req, res) => {
 
 // Remove a mensagem indicada e todas as posteriores (usado para editar/refazer).
 app.post('/api/chats/:id/truncate', (req, res) => {
-  const chat = getChat(req.params.id);
+  const chat = ownChat(req);
   if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const index = chat.messages.findIndex(m => m.id === req.body?.messageId);
   if (index >= 0) chat.messages = chat.messages.slice(0, index);
@@ -178,7 +217,7 @@ app.post('/api/chats/:id/truncate', (req, res) => {
  * Campos multipart: text, model ("provedor::modelo"), regenerate ("1" para refazer a última resposta), files[].
  */
 app.post('/api/chats/:id/messages', upload.array('files', 8), wrap(async (req, res) => {
-  const chat = getChat(req.params.id);
+  const chat = ownChat(req);
   if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const { providerID, modelID } = parseModelKey(req.body?.model);
   if (!providerID || !modelID) return res.status(400).json({ error: 'Selecione um modelo.' });
@@ -264,5 +303,6 @@ app.listen(PORT, HOST, () => {
   console.log(`\nCasa GPT ${VERSION} rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   const enabled = getSettings().providers.filter(p => p.enabled).map(p => p.name);
   console.log(`Site: https://jesuspity.github.io/CasaGPT/ (conecta neste programa)`);
+  console.log(`Usuários: ${loadUsers().map(u => u.username).join(', ') || 'NENHUM'} — edite ${USERS_FILE}`);
   console.log(`Provedores ativos: ${enabled.join(', ') || 'nenhum (configure em ⚙ Configurações)'}\n`);
 });

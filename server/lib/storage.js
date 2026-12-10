@@ -33,11 +33,12 @@ export function newId(prefix = '') {
 const safeId = id => /^[a-z0-9_-]{4,64}$/i.test(String(id || ''));
 const chatFile = id => path.join(CHATS_DIR, `${id}.json`);
 
-export function listChats() {
+export function listChats(user) {
   return fs.readdirSync(CHATS_DIR)
     .filter(name => name.endsWith('.json'))
     .map(name => readJSON(path.join(CHATS_DIR, name), null))
     .filter(Boolean)
+    .filter(chat => !user || (chat.owner ? chat.owner === user.username : user.admin))
     .map(chat => ({
       id: chat.id,
       title: chat.title,
@@ -61,9 +62,9 @@ export function saveChat(chat) {
   return chat;
 }
 
-export function createChat(title = 'Nova conversa') {
+export function createChat(title = 'Nova conversa', owner = '') {
   const now = Date.now();
-  return saveChat({ id: newId('c'), title, createdAt: now, updatedAt: now, model: '', pinned: false, messages: [] });
+  return saveChat({ id: newId('c'), owner, title, createdAt: now, updatedAt: now, model: '', pinned: false, messages: [] });
 }
 
 export function deleteChat(id) {

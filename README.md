@@ -1,4 +1,4 @@
-# Casa GPT v3
+# Casa GPT v3.1
 
 Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros).
 
@@ -22,6 +22,26 @@ FreeLLM API · OpenRouter · Groq · Google AI Studio · Ollama · ...
 ```
 
 > Versões anteriores: tags [`v1.0.0`](https://github.com/jesuspity/CasaGPT/tree/v1.0.0) e [`v2.0.0`](https://github.com/jesuspity/CasaGPT/tree/v2.0.0) no GitHub (e pastas locais `backup-v1/`, `backup-v2/`).
+
+## Usuários e senhas
+
+O programa pede login. Os usuários ficam em **`users.json`**, na pasta do programa (criado automaticamente a partir de `users.example.json` na primeira execução e nunca enviado ao GitHub):
+
+```json
+{
+  "usuarios": [
+    { "usuario": "admin", "senha": "CasaGPT@2026", "nome": "Administrador", "admin": true },
+    { "usuario": "familia", "senha": "Familia@2026", "nome": "Família", "admin": false },
+    { "usuario": "convidado", "senha": "Convidado@2026", "nome": "Convidado", "admin": false }
+  ]
+}
+```
+
+- **Troque as senhas padrão.** Edite o arquivo com qualquer editor; vale no próximo login, sem reiniciar.
+- Trocar a senha ou remover um usuário desconecta as sessões abertas dele.
+- `"admin": true` permite alterar Configurações (provedores e chaves). Cada usuário vê só as próprias conversas.
+- Conversas criadas antes do login existir ficam com os administradores.
+- 5 senhas erradas seguidas bloqueiam novas tentativas por 60 s.
 
 ## Usar pelo site
 
@@ -118,6 +138,8 @@ Por padrão o servidor escuta só em `127.0.0.1`. Para abrir na rede local (ex.:
 ```text
 CasaGPT/
 ├── apis.json              # suas chaves (não versionar)
+├── users.json             # usuários e senhas (não versionar)
+├── users.example.json     # modelo de users.json
 ├── backup-v1/, backup-v2/ # versões anteriores (só locais; no GitHub, tags v1.0.0 e v2.0.0)
 ├── .github/workflows/pages.yml  # publica o site no GitHub Pages
 ├── data/                  # conversas, anexos e settings.json (criado automaticamente)
@@ -132,6 +154,7 @@ CasaGPT/
 │   ├── App.jsx
 │   ├── ModelPicker.jsx
 │   ├── ConnectScreen.jsx  # tela de conexão do site
+│   ├── LoginScreen.jsx    # tela de login
 │   ├── SettingsModal.jsx
 │   ├── MarkdownMessage.jsx
 │   ├── api.js

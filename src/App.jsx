@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Clipboard, Download, File, FileImage, FileText,
   Menu, MessageSquare, Moon, MoreHorizontal, Paperclip, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw,
-  Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap
+  Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap, LogOut
 } from 'lucide-react';
 import MarkdownMessage from './MarkdownMessage.jsx';
 import ModelPicker from './ModelPicker.jsx';
 import SettingsModal from './SettingsModal.jsx';
 import ConnectScreen from './ConnectScreen.jsx';
-import { api, apiUrl, getServer, IS_HOSTED, OfflineError, streamPost, formatTime, prettySize, groupChats } from './api.js';
+import LoginScreen from './LoginScreen.jsx';
+import { api, fileUrl, getServer, setToken, IS_HOSTED, OfflineError, AuthError, streamPost, formatTime, prettySize, groupChats } from './api.js';
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_FILES = 8;
@@ -62,6 +63,9 @@ export default function App() {
   const [editValue, setEditValue] = useState('');
   const [dragging, setDragging] = useState(false);
   const [offline, setOffline] = useState(null);
+  const [user, setUser] = useState(null);
+  const [needLogin, setNeedLogin] = useState(false);
+  const [loginMessage, setLoginMessage] = useState('');
   const fileInputRef = useRef(null);
   const textareaRef = useRef(null);
   const scrollRef = useRef(null);
@@ -100,7 +104,8 @@ export default function App() {
       return true;
     } catch (error) {
       setStatus(s => ({ ...s, loading: false, error: error.message }));
-      if (error instanceof OfflineError || IS_HOSTED) setOffline(error.message);
+      if (error instanceof AuthError) setNeedLogin(true);
+      else if (error instanceof OfflineError || IS_HOSTED) setOffline(error.message);
       return false;
     }
   }, []);
@@ -110,18 +115,58 @@ export default function App() {
       const data = await api('/chats');
       setChats(data.chats || []);
     } catch (error) {
-      notify(error.message);
+      if (!(error instanceof AuthError)) notify(error.message);
     }
   }, [notify]);
 
-  const connect = useCallback(async () => { if (await refreshStatus()) refreshChats(); }, [refreshStatus, refreshChats]);
+  // Conecta ao programa: verifica a sessão; sem sessão, mostra a tela de login.
+  const connect = useCallback(async () => {
+    setStatus(s => ({ ...s, loading: true }));
+    try {
+      const { user: me } = await api('/auth/me');
+      setUser(me);
+      setNeedLogin(false);
+      setOffline(null);
+      if (await refreshStatus()) refreshChats();
+    } catch (error) {
+      setStatus(s => ({ ...s, loading: false }));
+      if (error instanceof AuthError) { setUser(null); setNeedLogin(true); setOffline(null); }
+      else setOffline(error.message);
+    }
+  }, [refreshStatus, refreshChats]);
   useEffect(() => { connect(); }, [connect]);
+
+  function resetView() {
+    abortRef.current?.abort();
+    setChats([]); setActiveId(null); setMessages([]); setDraft(''); setAttachments([]); setSettingsOpen(false);
+  }
+
+  // Sessão expirada ou senha trocada no users.json: volta para o login.
+  useEffect(() => {
+    const onLogout = () => { resetView(); setUser(null); setNeedLogin(true); setLoginMessage('Sua sessão terminou. Entre novamente.'); };
+    window.addEventListener('casa-gpt-logout', onLogout);
+    return () => window.removeEventListener('casa-gpt-logout', onLogout);
+  }, []);
+
+  async function signOut() {
+    try { await api('/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+    setToken('');
+    resetView();
+    setUser(null);
+    setLoginMessage('');
+    setNeedLogin(true);
+  }
+
+  function openSettings() {
+    if (user?.admin) setSettingsOpen(true);
+    else notify('Apenas administradores podem alterar as configurações.');
+  }
 
   // Atalhos: ⌘/Ctrl+K nova conversa, ⌘/Ctrl+, configurações.
   useEffect(() => {
     const onKey = event => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); newChat(); }
-      if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); setSettingsOpen(true); }
+      if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -248,7 +293,7 @@ export default function App() {
   async function sendMessage(textOverride) {
     const text = (textOverride ?? draft).trim();
     if ((!text && !attachments.length) || sending) return;
-    if (!selectedModel) { setSettingsOpen(true); notify('Selecione um modelo ou ative um provedor.'); return; }
+    if (!selectedModel) { openSettings(); notify('Selecione um modelo ou ative um provedor.'); return; }
     let chatId = activeId;
     if (!chatId) {
       try {
@@ -334,6 +379,10 @@ export default function App() {
   const enabledProviders = status.providers.filter(p => p.ok);
 
   if (offline) return <ConnectScreen error={offline} checking={status.loading} onRetry={connect} />;
+  if (needLogin || !user) {
+    if (!needLogin) return <div className="connect-screen"><div className="thinking-label"><span className="thinking-pulse" /> Conectando…</div></div>;
+    return <LoginScreen message={loginMessage} onLogin={me => { setLoginMessage(''); setUser(me); setNeedLogin(false); connect(); }} />;
+  }
 
   return (
     <div className="app-shell"
@@ -381,7 +430,7 @@ export default function App() {
                         <div className="chat-context-menu" onClick={e => e.stopPropagation()}>
                           <button onClick={() => { setMenuChat(null); togglePin(chat); }}>{chat.pinned ? <><PinOff size={14} /> Desafixar</> : <><Pin size={14} /> Fixar</>}</button>
                           <button onClick={() => { setMenuChat(null); setRenaming(chat.id); setRenameValue(chat.title); }}><Pencil size={14} /> Renomear</button>
-                          <a href={apiUrl(`/chats/${chat.id}/export`)} onClick={() => setMenuChat(null)}><Download size={14} /> Exportar (.md)</a>
+                          <a href={fileUrl(`/chats/${chat.id}/export`)} onClick={() => setMenuChat(null)}><Download size={14} /> Exportar (.md)</a>
                           <button className="danger-item" onClick={() => { setMenuChat(null); deleteChat(chat.id); }}><Trash2 size={14} /> Excluir</button>
                         </div>
                       )}
@@ -394,7 +443,7 @@ export default function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <button className={`connection-card ${enabledProviders.length ? 'connected' : 'disconnected'}`} onClick={() => setSettingsOpen(true)}>
+          <button className={`connection-card ${enabledProviders.length ? 'connected' : 'disconnected'}`} onClick={() => openSettings()}>
             <span className="connection-dot" />
             <div>
               <strong>{status.loading ? 'Verificando provedores…' : enabledProviders.length ? `${enabledProviders.length} provedor(es) · ${status.models.length} modelos` : 'Nenhum provedor ativo'}</strong>
@@ -402,6 +451,11 @@ export default function App() {
             </div>
             <Settings2 size={15} />
           </button>
+          <div className="user-card">
+            <span className="user-avatar-sm">{(user.name || user.username).slice(0, 1).toUpperCase()}</span>
+            <div><strong>{user.name}</strong><small>{user.username}{user.admin ? ' · admin' : ''}</small></div>
+            <button className="icon-button small" onClick={signOut} title="Sair"><LogOut size={15} /></button>
+          </div>
           <div className="sidebar-footer">
             <span title={IS_HOSTED ? `Conectado ao programa em ${getServer()}` : 'Rodando no seu computador'}>{IS_HOSTED ? 'SITE · PROGRAMA LOCAL' : 'CASA GANZÁ · LOCAL'}</span>
             <button className="icon-button small" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} title="Alternar tema">{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
@@ -417,13 +471,13 @@ export default function App() {
             <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Abrir menu"><Menu size={19} /></button>
             <div className="mobile-brand"><span className="brand-mark small-mark"><Sparkles size={15} /></span></div>
             <ModelPicker status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
-              onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => setSettingsOpen(true)} />
+              onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />
           </div>
           <div className="topbar-title">{activeChat?.title || (activeId ? 'Conversa' : '')}</div>
           <div className="topbar-right">
-            {activeId && <a className="icon-button" href={apiUrl(`/chats/${activeId}/export`)} title="Exportar conversa"><Download size={17} /></a>}
+            {activeId && <a className="icon-button" href={fileUrl(`/chats/${activeId}/export`)} title="Exportar conversa"><Download size={17} /></a>}
             <button className="icon-button" onClick={newChat} title="Nova conversa"><Plus size={18} /></button>
-            <button className="icon-button" onClick={() => setSettingsOpen(true)} title="Configurações (⌘ ,)"><Settings2 size={17} /></button>
+            {user.admin && <button className="icon-button" onClick={() => openSettings()} title="Configurações (⌘ ,)"><Settings2 size={17} /></button>}
           </div>
         </header>
 
@@ -447,7 +501,7 @@ export default function App() {
                 const info = message.role === 'assistant' ? modelInfo(`${message.providerID}::${message.model}`) : null;
                 return (
                   <article className={`message-row ${message.role}`} key={message.id || index}>
-                    <div className={`message-avatar ${message.role === 'assistant' ? 'assistant-avatar' : 'user-avatar'}`}>{message.role === 'assistant' ? <Sparkles size={16} /> : <span>G</span>}</div>
+                    <div className={`message-avatar ${message.role === 'assistant' ? 'assistant-avatar' : 'user-avatar'}`}>{message.role === 'assistant' ? <Sparkles size={16} /> : <span>{(user.name || user.username).slice(0, 1).toUpperCase()}</span>}</div>
                     <div className="message-content">
                       <div className="message-meta">
                         <strong>{message.role === 'assistant' ? 'Casa GPT' : 'Você'}</strong>
@@ -464,7 +518,7 @@ export default function App() {
                       {message.files?.length > 0 && (
                         <div className="message-files">
                           {message.files.map((file, i) => file.kind === 'image' && file.stored && activeId
-                            ? <a key={i} href={apiUrl(`/chats/${activeId}/files/${file.stored}`)} target="_blank" rel="noreferrer" className="message-image"><img src={apiUrl(`/chats/${activeId}/files/${file.stored}`)} alt={file.name} /></a>
+                            ? <a key={i} href={fileUrl(`/chats/${activeId}/files/${file.stored}`)} target="_blank" rel="noreferrer" className="message-image"><img src={fileUrl(`/chats/${activeId}/files/${file.stored}`)} alt={file.name} /></a>
                             : <span className="message-file" key={i} title={file.note || ''}>{fileIcon(file)}{file.name}{file.note && <AlertCircle size={12} className="warn" />}</span>)}
                         </div>
                       )}
@@ -500,7 +554,7 @@ export default function App() {
 
         <footer className="composer-area">
           {!status.loading && !status.models.length && (
-            <button className="connect-inline" onClick={() => setSettingsOpen(true)}><AlertCircle size={15} /> Nenhum modelo disponível. <span>Configurar provedores</span></button>
+            <button className="connect-inline" onClick={() => openSettings()}><AlertCircle size={15} /> Nenhum modelo disponível. <span>Configurar provedores</span></button>
           )}
           <div className={`composer-box ${dragging ? 'dragging' : ''}`}>
             {attachments.length > 0 && (
@@ -529,7 +583,7 @@ export default function App() {
                 <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= MAX_FILES || sending} title="Anexar arquivos (imagens, PDF, Word, texto, código)"><Paperclip size={17} /><span>Anexar</span></button>
                 <span className="composer-divider" />
                 <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
-                  onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => setSettingsOpen(true)} />
+                  onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />
               </div>
               <div className="composer-actions">
                 <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>

@@ -1,0 +1,8 @@
+{
+  "_instrucoes": "Edite livremente: altere senhas, adicione ou remova usuários. As mudanças valem no próximo login (sem reiniciar). Trocar a senha ou remover um usuário encerra as sessões abertas dele. 'admin': true permite alterar Configurações (provedores e chaves). Cada usuário vê apenas as próprias conversas.",
+  "usuarios": [
+    { "usuario": "admin", "senha": "CasaGPT@2026", "nome": "Administrador", "admin": true },
+    { "usuario": "familia", "senha": "Familia@2026", "nome": "Família", "admin": false },
+    { "usuario": "convidado", "senha": "Convidado@2026", "nome": "Convidado", "admin": false }
+  ]
+}

@@ -6,3 +6,4 @@ apis.json
 .DS_Store
 *.log
 backup-v*/
+users.json
