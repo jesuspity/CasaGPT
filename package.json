@@ -1,0 +1,38 @@
+{
+  "name": "casa-gpt",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Interface local de chatbot usando OpenCode com suporte a múltiplos provedores de IA",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c blue,green \"npm:server:dev\" \"npm:client:dev\"",
+    "server:dev": "node --watch server/index.js",
+    "client:dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "auth": "opencode auth login openai",
+    "check": "node --check server/index.js",
+    "auth:provider": "opencode auth login"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "multer": "^2.0.2",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "lucide-react": "^0.468.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "rehype-katex": "^7.0.1",
+    "rehype-highlight": "^7.0.2",
+    "katex": "^0.16.22"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.0.0",
+    "concurrently": "^9.2.1",
+    "vite": "^7.0.0"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "chat",
+  "agents": {
+    "chat": {
+      "description": "Assistente de conversação sem ferramentas de execução ou acesso ao computador.",
+      "mode": "primary",
+      "system": "Você é um assistente conversacional útil, claro e cuidadoso. Responda no idioma usado pelo usuário, salvo pedido em contrário. Analise os arquivos anexados quando solicitado. Não afirme ter acessado a internet, arquivos locais ou sistemas externos se isso não ocorreu. Esta interface é um chatbot: não execute tarefas no computador, não altere arquivos e não tente usar ferramentas.",
+      "permissions": [
+        { "action": "*", "resource": "*", "effect": "deny" }
+      ]
+    }
+  }
+}
