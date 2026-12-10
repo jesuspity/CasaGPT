@@ -7,6 +7,7 @@ import { getSettings, saveSettings, publicSettings } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
 import { processUploads, toProviderMessage } from './lib/attachments.js';
 import { login, logout, authenticate, tokenFrom, loadUsers, USERS_FILE } from './lib/auth.js';
+import { startTunnel, stopTunnel, tunnelState } from './lib/tunnel.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const DIST = path.join(ROOT, 'dist');
@@ -29,13 +30,30 @@ function allowedOrigins() {
   return new Set([...BUILTIN_ORIGINS, ...extra].map(o => String(o).trim().replace(/\/+$/, '')).filter(Boolean));
 }
 const LOCAL_HOSTS = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const LOOPBACK = /^(::ffff:)?127\.|^::1$/;
+
+/** IP real e se o pedido veio de fora (pelo túnel). Só confia nos cabeçalhos do proxy quando a conexão é local. */
+function clientInfo(req) {
+  const fromLoopback = LOOPBACK.test(req.socket.remoteAddress || '');
+  const forwarded = fromLoopback ? (req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) : '';
+  const remote = Boolean(forwarded) || !fromLoopback || !LOCAL_HOSTS.test(req.headers.host || '');
+  return { ip: forwarded || req.socket.remoteAddress || '', remote };
+}
+
+function tunnelHost() {
+  const { url } = tunnelState();
+  return url ? new URL(url).host : '';
+}
 
 app.use((req, res, next) => {
-  // Bloqueia DNS rebinding: o servidor só responde quando acessado como localhost.
-  if (HOST === '127.0.0.1' && !LOCAL_HOSTS.test(req.headers.host || '')) return res.status(403).json({ error: 'Host não permitido.' });
+  const host = req.headers.host || '';
+  // Bloqueia DNS rebinding: só responde como localhost ou pelo endereço do túnel ativo.
+  if (HOST === '127.0.0.1' && !LOCAL_HOSTS.test(host) && host !== tunnelHost()) return res.status(403).json({ error: 'Host não permitido.' });
   const origin = req.headers.origin;
   if (origin) {
-    if (!allowedOrigins().has(origin)) return res.status(403).json({ error: `Origem não autorizada: ${origin}. Adicione-a em Configurações → Geral.` });
+    let sameOrigin = false;
+    try { sameOrigin = new URL(origin).host === host; } catch { /* origem inválida */ }
+    if (!sameOrigin && !allowedOrigins().has(origin)) return res.status(403).json({ error: `Origem não autorizada: ${origin}. Adicione-a em Configurações → Geral.` });
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
@@ -55,7 +73,8 @@ app.get('/api/ping', (_req, res) => res.json({ app: 'casa-gpt', version: VERSION
 // ---------- Login ----------
 app.post('/api/auth/login', (req, res) => {
   try {
-    res.json(login(req.body?.username, req.body?.password, req.ip));
+    const { ip, remote } = clientInfo(req);
+    res.json(login(req.body?.username, req.body?.password, ip, { remote }));
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });
   }
@@ -72,6 +91,14 @@ app.use('/api', (req, res, next) => {
 const requireAdmin = (req, res, next) => req.user?.admin ? next() : res.status(403).json({ error: 'Apenas administradores podem alterar as configurações.' });
 
 app.get('/api/auth/me', (req, res) => res.json({ user: req.user }));
+
+// ---------- Acesso de qualquer lugar (túnel Cloudflare) ----------
+app.get('/api/remote', requireAdmin, (_req, res) => res.json(tunnelState()));
+app.post('/api/remote', requireAdmin, (req, res) => {
+  const enabled = Boolean(req.body?.enabled);
+  saveSettings({ remoteAccess: enabled });
+  res.json(enabled ? startTunnel(PORT) : stopTunnel());
+});
 app.post('/api/auth/logout', (req, res) => { logout(tokenFrom(req)); res.json({ ok: true }); });
 
 // Cada usuário só acessa as próprias conversas; conversas antigas sem dono ficam com os administradores.
@@ -301,6 +328,10 @@ if (fs.existsSync(DIST)) {
 
 app.listen(PORT, HOST, () => {
   console.log(`\nCasa GPT ${VERSION} rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+  if (getSettings().remoteAccess || process.env.CASA_TUNNEL === '1') {
+    console.log('Acesso de qualquer lugar: iniciando túnel Cloudflare…');
+    startTunnel(PORT);
+  }
   const enabled = getSettings().providers.filter(p => p.enabled).map(p => p.name);
   console.log(`Site: https://jesuspity.github.io/CasaGPT/ (conecta neste programa)`);
   console.log(`Usuários: ${loadUsers().map(u => u.username).join(', ') || 'NENHUM'} — edite ${USERS_FILE}`);

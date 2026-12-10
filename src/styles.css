@@ -492,3 +492,18 @@ a.icon-button { text-decoration: none; }
 .user-card strong { font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .user-card small { font-size: 10px; color: var(--muted-2); }
 .user-avatar-sm { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 auto; border-radius: 9px; color: #1b1725; background: linear-gradient(145deg, #d4c9ff, #a18cf4); font-size: 12px; font-weight: 800; }
+
+/* ================= v3.2 acesso remoto ================= */
+.remote-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border-strong); border-radius: 12px; background: rgba(255,255,255,.02); }
+.remote-card.on { border-color: rgba(79,202,154,.45); background: rgba(79,202,154,.05); }
+.remote-head { display: flex; align-items: flex-start; gap: 11px; }
+.remote-head > svg { color: var(--accent); flex: 0 0 auto; margin-top: 2px; }
+.remote-card.on .remote-head > svg { color: var(--green); }
+.remote-head > div { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.remote-head strong { font-size: 13px; }
+.remote-head small, .remote-note { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.remote-note code { color: var(--accent); font-size: 10px; }
+.remote-line { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+.remote-line.err { color: var(--danger); }
+.remote-url { display: flex; align-items: center; gap: 10px; padding: 9px 9px 9px 12px; border-radius: 9px; background: var(--main); border: 1px solid var(--border); }
+.remote-url a { flex: 1; min-width: 0; color: var(--green); font: 600 12px ui-monospace, monospace; overflow-wrap: anywhere; }

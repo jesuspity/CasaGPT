@@ -73,6 +73,7 @@ function defaultSettings() {
     defaultModel: '',
     favorites: [],
     allowedOrigins: [],
+    remoteAccess: false,
     providers: []
   };
 }

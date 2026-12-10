@@ -1,4 +1,4 @@
-# Casa GPT v3.1
+# Casa GPT v3.2
 
 Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros).
 
@@ -22,6 +22,18 @@ FreeLLM API · OpenRouter · Groq · Google AI Studio · Ollama · ...
 ```
 
 > Versões anteriores: tags [`v1.0.0`](https://github.com/jesuspity/CasaGPT/tree/v1.0.0) e [`v2.0.0`](https://github.com/jesuspity/CasaGPT/tree/v2.0.0) no GitHub (e pastas locais `backup-v1/`, `backup-v2/`).
+
+## Acesso de qualquer lugar (celular, trabalho, viagem)
+
+1. Instale o `cloudflared` (uma vez): `brew install cloudflared` (macOS) ou `winget install Cloudflare.cloudflared` (Windows).
+2. **Troque as senhas padrão** no `users.json` — contas com senha padrão são recusadas de fora.
+3. Entre como admin → **Configurações → Geral → Acesso de qualquer lugar** → ligue.
+4. Use o endereço `https://….trycloudflare.com` exibido (também salvo em `data/endereco-publico.txt`) em qualquer navegador.
+
+Observações:
+- O computador precisa estar ligado e com o programa aberto. O `start.command` evita que o Mac durma sozinho, mas fechar a tampa do notebook ainda desliga o acesso.
+- O endereço **muda a cada reinício** do programa (túnel gratuito, sem conta). Para um endereço fixo, use um túnel nomeado da Cloudflare (requer conta e domínio) ou o Tailscale Funnel.
+- Por baixo do túnel, o programa continua escutando só em `127.0.0.1`; nenhuma porta é aberta no roteador.
 
 ## Usuários e senhas
 

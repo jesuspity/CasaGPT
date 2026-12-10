@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 3.2.0 — acesso de qualquer lugar
+
+- Interruptor **Configurações → Geral → Acesso de qualquer lugar**: cria um túnel Cloudflare com endereço HTTPS público (`https://….trycloudflare.com`), sem abrir portas no roteador e sem conta.
+- O endereço aparece nas Configurações, no terminal e em `data/endereco-publico.txt`; o túnel religa sozinho se cair e volta ligado quando o programa reinicia.
+- Contas com senha padrão não entram de fora; bloqueio global de logins remotos após muitas falhas.
+- Proteção de host/origem adaptada ao túnel (aceita só o endereço ativo do túnel).
+- `start.command` impede o Mac de dormir enquanto o programa está aberto.
+
 ## 3.1.0 — login com usuário e senha
 
 - Tela de login: todo acesso (local ou pelo site) exige usuário e senha.

@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle, Check, ChevronDown, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle,
+  Copy, Globe, AlertCircle, Check, ChevronDown, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle,
   Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X
 } from 'lucide-react';
 import { api } from './api.js';
@@ -94,6 +94,48 @@ function ProviderCard({ provider, statusInfo, keyRefs, onChange, onRemove, prese
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function RemoteAccess({ notify }) {
+  const [state, setState] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => api('/remote').then(setState).catch(error => notify(error.message)), [notify]);
+  useEffect(() => { load(); }, [load]);
+  // Enquanto o túnel conecta, atualiza a cada 2 s.
+  useEffect(() => {
+    if (state?.status !== 'starting') return;
+    const timer = setTimeout(load, 2000);
+    return () => clearTimeout(timer);
+  }, [state, load]);
+
+  async function toggle(enabled) {
+    if (enabled && !window.confirm('O Casa GPT ficará acessível pela internet, protegido pelo login. Confirme que trocou as senhas padrão no users.json. Ativar?')) return;
+    setBusy(true);
+    try { setState(await api('/remote', { method: 'POST', json: { enabled } })); }
+    catch (error) { notify(error.message); }
+    finally { setBusy(false); }
+  }
+
+  const on = state && state.status !== 'off';
+  return (
+    <div className={`remote-card ${state?.status === 'on' ? 'on' : ''}`}>
+      <div className="remote-head">
+        <Globe size={18} />
+        <div><strong>Acesso de qualquer lugar</strong><small>Cria um endereço HTTPS público (Cloudflare) que leva a este programa. Funciona no celular e em outros computadores, protegido pelo login.</small></div>
+        <label className="switch"><input type="checkbox" checked={Boolean(on)} disabled={busy || !state} onChange={e => toggle(e.target.checked)} /><span /></label>
+      </div>
+      {state?.status === 'starting' && <div className="remote-line"><LoaderCircle size={14} className="spin" /> Conectando ao Cloudflare…{state.error ? ` ${state.error}` : ''}</div>}
+      {state?.status === 'error' && <div className="remote-line err"><AlertCircle size={14} /> {state.error}</div>}
+      {state?.status === 'on' && (
+        <div className="remote-url">
+          <a href={state.url} target="_blank" rel="noreferrer">{state.url}</a>
+          <button className="secondary-button" onClick={() => navigator.clipboard.writeText(state.url).then(() => notify('Endereço copiado.'))}><Copy size={13} /> Copiar</button>
+        </div>
+      )}
+      <small className="remote-note">O endereço muda quando o programa reinicia (ele também fica salvo em <code>data/endereco-publico.txt</code>). O computador precisa estar ligado, sem dormir, com o programa aberto. Contas com senha padrão não entram de fora.</small>
     </div>
   );
 }
@@ -205,6 +247,7 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
             </>
           ) : tab === 'general' ? (
             <div className="general-form">
+              <RemoteAccess notify={notify} />
               <label className="field"><span>Arquivo de chaves (apis.json)</span><input value={settings.apisFile} onChange={e => patch({ apisFile: e.target.value })} /><small>Caminho completo do JSON com suas chaves. Os provedores leem a chave por referência, ex.: <code>openrouter.api_key</code>. As chaves nunca são enviadas ao navegador.</small></label>
               <label className="field"><span>Modelo padrão para novas conversas</span>
                 <select value={settings.defaultModel} onChange={e => patch({ defaultModel: e.target.value })}>

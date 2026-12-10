@@ -59,9 +59,25 @@ function persist() {
   writeJSON(SESSIONS_FILE, sessions);
 }
 
-// Proteção contra tentativa e erro: 5 falhas seguidas bloqueiam o IP por 60 s.
+// Senhas de exemplo publicadas no GitHub: não valem para acesso de fora.
+function defaultPasswords() {
+  try {
+    const json = JSON.parse(fs.readFileSync(EXAMPLE_FILE, 'utf8'));
+    return new Set((json.usuarios || []).map(u => String(u.senha || '')).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+// Proteção contra tentativa e erro: 5 falhas seguidas bloqueiam o IP por 60 s;
+// mais de 30 falhas em 10 min (de qualquer lugar) bloqueiam logins remotos por 10 min.
 const failures = new Map();
-function checkThrottle(ip) {
+let globalFailures = [];
+let globalLockUntil = 0;
+function checkThrottle(ip, remote) {
+  if (remote && globalLockUntil > Date.now()) {
+    throw Object.assign(new Error('Muitas tentativas de login. Acesso remoto pausado por alguns minutos.'), { status: 429 });
+  }
   const f = failures.get(ip);
   if (f && f.until > Date.now()) {
     const wait = Math.ceil((f.until - Date.now()) / 1000);
@@ -69,14 +85,17 @@ function checkThrottle(ip) {
   }
 }
 function registerFailure(ip) {
+  const now = Date.now();
+  globalFailures = globalFailures.filter(t => t > now - 600_000).concat(now);
+  if (globalFailures.length > 30) { globalLockUntil = now + 600_000; globalFailures = []; }
   const f = failures.get(ip) || { count: 0, until: 0 };
   f.count += 1;
   if (f.count >= 5) { f.until = Date.now() + 60_000; f.count = 0; }
   failures.set(ip, f);
 }
 
-export function login(username, password, ip) {
-  checkThrottle(ip);
+export function login(username, password, ip, { remote = false } = {}) {
+  checkThrottle(ip, remote);
   const name = String(username || '').trim().toLowerCase();
   const user = loadUsers().find(u => u.username === name);
   // Compara mesmo quando o usuário não existe, para não revelar quais usuários existem.
@@ -86,6 +105,9 @@ export function login(username, password, ip) {
     throw Object.assign(new Error('Usuário ou senha incorretos.'), { status: 401 });
   }
   failures.delete(ip);
+  if (remote && defaultPasswords().has(user.password)) {
+    throw Object.assign(new Error('Esta conta ainda usa a senha padrão. Troque-a no users.json para entrar de fora de casa.'), { status: 403 });
+  }
   const token = crypto.randomBytes(32).toString('base64url');
   sessions[hashToken(token)] = { username: user.username, fp: fingerprint(user), created: Date.now(), expires: Date.now() + SESSION_DAYS * 86400000 };
   persist();

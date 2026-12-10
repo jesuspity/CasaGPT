@@ -1,7 +1,9 @@
 // Quando a interface é aberta pelo próprio programa (localhost), usa caminhos relativos.
 // Quando é aberta pelo site (GitHub Pages), conversa com o programa local pelo endereço salvo.
 export const DEFAULT_SERVER = 'http://127.0.0.1:3210';
-export const IS_HOSTED = !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(window.location.hostname);
+// Só o site do GitHub Pages fala com um programa em outro endereço; aberto pelo próprio
+// programa (localhost ou endereço público do túnel), usa o mesmo endereço.
+export const IS_HOSTED = /\.github\.io$/i.test(window.location.hostname);
 export const DOWNLOAD_URL = 'https://github.com/jesuspity/CasaGPT/archive/refs/heads/main.zip';
 export const REPO_URL = 'https://github.com/jesuspity/CasaGPT';
 
