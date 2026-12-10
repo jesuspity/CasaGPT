@@ -1,9 +1,62 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Copy, Globe, AlertCircle, Check, ChevronDown, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle,
-  Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X
+  Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X, LogIn
 } from 'lucide-react';
 import { api } from './api.js';
+
+// Login da conta do ChatGPT (assinatura) pelo Codex oficial da OpenAI, com código de dispositivo.
+function ChatGPTAccount() {
+  const [info, setInfo] = useState(null);
+  const [error, setError] = useState('');
+  const load = useCallback((force = false) => api(`/chatgpt${force ? '?force=1' : ''}`).then(setInfo).catch(e => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const waiting = info?.login?.status === 'starting' || info?.login?.status === 'waiting';
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => load(info?.login?.status === 'waiting'), 2500);
+    return () => clearTimeout(timer);
+  }, [info, waiting, load]);
+
+  async function start() {
+    setError('');
+    try { const { login } = await api('/chatgpt/login', { method: 'POST' }); setInfo(prev => ({ ...prev, login })); }
+    catch (e) { setError(e.message); }
+  }
+  async function cancel() {
+    const { login } = await api('/chatgpt/cancel', { method: 'POST' });
+    setInfo(prev => ({ ...prev, login }));
+  }
+
+  if (!info) return <div className="chatgpt-account"><LoaderCircle size={14} className="spin" /> Verificando a conta…{error && ` ${error}`}</div>;
+  const { status, login } = info;
+  return (
+    <div className={`chatgpt-account ${status.loggedIn ? 'ok' : ''}`}>
+      {!status.installed && <div><AlertCircle size={14} /> O Codex (ponte oficial da OpenAI) não está instalado. Rode <code>npm install</code> na pasta do programa.</div>}
+      {status.installed && status.loggedIn && !waiting && (
+        <div className="chatgpt-line"><Check size={15} /> <span>Conectado com a sua conta {status.method ? `(${status.method})` : ''}. Os modelos do ChatGPT aparecem na lista.</span>
+          <button className="secondary-button" onClick={start}><LogIn size={13} /> Trocar de conta</button></div>
+      )}
+      {status.installed && !status.loggedIn && !waiting && (
+        <div className="chatgpt-line"><AlertCircle size={15} /> <span>Não conectado.</span>
+          <button className="primary-button" onClick={start}><LogIn size={14} /> Entrar com o ChatGPT</button></div>
+      )}
+      {waiting && (
+        <div className="chatgpt-device">
+          {login.status === 'starting' ? <div><LoaderCircle size={14} className="spin" /> Gerando o código de acesso…</div> : (
+            <>
+              <div>1. Abra <a href={login.url} target="_blank" rel="noreferrer">{login.url}</a> e entre na sua conta do ChatGPT.</div>
+              <div>2. Digite este código: <strong className="device-code">{login.code}</strong> <button className="link-button" onClick={() => navigator.clipboard.writeText(login.code)}><Copy size={12} /> copiar</button></div>
+              <div className="muted-line"><LoaderCircle size={13} className="spin" /> Aguardando a confirmação… <button className="link-button" onClick={cancel}>cancelar</button></div>
+            </>
+          )}
+        </div>
+      )}
+      {login?.status === 'error' && <div className="chatgpt-err"><AlertCircle size={13} /> {login.error}</div>}
+      {error && <div className="chatgpt-err"><AlertCircle size={13} /> {error}</div>}
+    </div>
+  );
+}
 
 function ProviderCard({ provider, statusInfo, keyRefs, onChange, onRemove, preset }) {
   const [expanded, setExpanded] = useState(false);
@@ -39,7 +92,7 @@ function ProviderCard({ provider, statusInfo, keyRefs, onChange, onRemove, prese
         </button>
         <div className="provider-title" onClick={() => setExpanded(e => !e)}>
           <strong>{provider.name}</strong>
-          <small>{provider.keySource === 'apis.json' && !provider.hasOwnKey ? `chave de apis.json (${provider.keyRef}) ${provider.keyPreview}` : provider.hasOwnKey || keyMode === 'manual' ? `chave manual ${provider.keyPreview || ''}` : (/127\.0\.0\.1|localhost/.test(provider.baseURL) ? 'local, sem chave' : 'sem chave')}</small>
+          <small>{provider.type === 'chatgpt' ? 'login da sua conta, sem chave de API' : provider.keySource === 'apis.json' && !provider.hasOwnKey ? `chave de apis.json (${provider.keyRef}) ${provider.keyPreview}` : provider.hasOwnKey || keyMode === 'manual' ? `chave manual ${provider.keyPreview || ''}` : (/127\.0\.0\.1|localhost/.test(provider.baseURL) ? 'local, sem chave' : 'sem chave')}</small>
         </div>
         {statusLabel}
         <label className="switch" title={provider.enabled ? 'Desativar' : 'Ativar'}>
@@ -48,7 +101,24 @@ function ProviderCard({ provider, statusInfo, keyRefs, onChange, onRemove, prese
         </label>
       </div>
       {provider.enabled && statusInfo && !statusInfo.ok && <div className="provider-error"><AlertCircle size={13} /> {statusInfo.error}</div>}
-      {expanded && (
+      {expanded && provider.type === 'chatgpt' && (
+        <div className="provider-body">
+          {preset?.note && <div className="provider-note"><Info size={13} /> {preset.note}</div>}
+          <ChatGPTAccount />
+          <label className="field"><span>Filtrar modelos (palavras separadas por vírgula)</span><input value={provider.modelFilter} onChange={e => onChange({ modelFilter: e.target.value })} placeholder="ex.: sol, astra" /></label>
+          <div className="provider-actions">
+            <button className="danger-link" onClick={onRemove}><Trash2 size={13} /> Remover</button>
+            <span className="spacer" />
+            <button className="secondary-button" onClick={runTest} disabled={testing}>{testing ? <LoaderCircle size={14} className="spin" /> : <Plug size={14} />} Testar conexão</button>
+          </div>
+          {test && (
+            <div className={`test-result ${test.ok ? 'ok' : 'err'}`}>
+              {test.ok ? <><Check size={13} /> Conectado · {test.count} modelos{test.sample?.length ? `: ${test.sample.join(', ')}` : ''}</> : <><AlertCircle size={13} /> {test.error}</>}
+            </div>
+          )}
+        </div>
+      )}
+      {expanded && provider.type !== 'chatgpt' && (
         <div className="provider-body">
           {preset?.note && <div className="provider-note"><Info size={13} /> {preset.note}</div>}
           <div className="field-row">
@@ -171,7 +241,8 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
     while (settings.providers.some(p => p.id === id)) id = `${preset ? preset.id : 'custom'}-${n++}`;
     const provider = {
       id, name: preset ? preset.name : 'Provedor personalizado', baseURL: preset?.baseURL || 'https://', apiKey: preset?.keyRef ? '' : ' ',
-      keyRef: preset?.keyRef || '', enabled: true, freeOnly: Boolean(preset?.freeOnly), modelFilter: '', extraModels: '', headers: preset?.headers || {}
+      keyRef: preset?.keyRef || '', enabled: true, freeOnly: Boolean(preset?.freeOnly), modelFilter: '', extraModels: '', headers: preset?.headers || {},
+      ...(preset?.type ? { type: preset.type, apiKey: '' } : {})
     };
     patch({ providers: [...settings.providers, provider] });
     setAdding('');

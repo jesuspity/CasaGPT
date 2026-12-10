@@ -1,6 +1,6 @@
-# Casa GPT v3.2
+# Casa GPT v3.3
 
-Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros).
+Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, e gera programas e documentos para baixar.
 
 **Duas formas de abrir, o mesmo programa:**
 
@@ -80,12 +80,47 @@ O programa só aceita pedidos vindos do site oficial e do próprio `localhost`. 
 
 O arquivo está no `.gitignore` e nunca é enviado ao GitHub.
 
+## ChatGPT pela sua conta (sem chave de API)
+
+O provedor **ChatGPT (sua conta)** usa o login da sua assinatura do ChatGPT (Plus, Pro, Business…), pela ponte oficial da OpenAI (Codex CLI, instalado junto com o programa pelo `npm install`).
+
+1. Entre como admin → **⚙ Configurações → Provedores → ChatGPT (sua conta)** → **Entrar com o ChatGPT**.
+2. Abra o endereço mostrado (auth.openai.com), entre na sua conta e digite o código exibido. Funciona também pelo celular.
+3. Os modelos da sua assinatura (ex.: GPT-6.2-Sol, GPT-6.2-Astra) aparecem no seletor.
+
+- O login do Casa GPT fica em `~/.casagpt/codex-home`, **separado** do app Codex do computador e fora do Google Drive. Se um novo login for cancelado ou falhar, o anterior é restaurado.
+- As ferramentas do Codex (terminal, arquivos, navegador, plugins) ficam **desligadas**: o ChatGPT só responde texto e não acessa o computador, mesmo para quem entra pela internet.
+- O uso conta nos limites da sua assinatura. A resposta chega inteira ao final (sem efeito de digitação).
+
+## Arquivos que o programa lê
+
+Até **20 arquivos por mensagem, 50 MB cada** (clipe, arrastar e soltar, ou colar):
+
+| Tipo | Formatos |
+|---|---|
+| PDF | com texto ou **digitalizado** (OCR em português e inglês, automático quando a página é imagem) |
+| Microsoft Office | Word (.docx, .doc), Excel (.xlsx, .xls, .xlsm, .xlsb), PowerPoint (.pptx) |
+| LibreOffice / OpenDocument | Writer (.odt), Calc (.ods), Impress (.odp), Draw (.odg) |
+| Outros documentos | RTF, EPUB, CSV/TSV, Markdown, HTML |
+| Imagens | enviadas aos modelos com visão; o texto da imagem também é lido por OCR |
+| Código | dezenas de linguagens, e **.zip** de projetos (lista os arquivos e lê o código, ignorando `node_modules`, `.git` etc.) |
+
+Arquivos de texto em codificação antiga do Windows (acentos) são convertidos automaticamente. O PowerPoint antigo (.ppt) não é suportado: salve como .pptx ou PDF.
+
+## Programas e documentos para baixar
+
+- **Modo programador** (botão `</>` ao lado do clipe): respostas com código completo, um arquivo por bloco, com o caminho do arquivo acima de cada bloco, README e dependências.
+- Cada bloco de código tem **Baixar** (com o nome do arquivo detectado) e **Copiar**.
+- Cada resposta tem **Baixar ▾**: Word (.docx), LibreOffice Writer (.odt), PDF, PowerPoint (.pptx), LibreOffice Impress (.odp), Markdown, Excel/LibreOffice Calc (quando há tabelas) e **Códigos (.zip)**.
+- O botão de download no topo baixa a conversa inteira nesses formatos, ou o **projeto com todos os códigos da conversa (.zip)**, com a versão mais recente de cada arquivo.
+
 ## Provedores suportados
 
 Configuráveis em **⚙ Configurações → Provedores** (ou `⌘ ,`):
 
 | Provedor | URL base | Chave em `apis.json` |
 |---|---|---|
+| ChatGPT (sua conta) | login da assinatura, via Codex | — (entrar nas Configurações) |
 | FreeLLM API (local) | `http://127.0.0.1:31415/v1` | `freellmapi.api_key` |
 | OpenRouter | `https://openrouter.ai/api/v1` | `openrouter.api_key` |
 | Groq | `https://api.groq.com/openai/v1` | `groq.api_key` |
@@ -103,12 +138,13 @@ Por padrão as chaves são lidas de `apis.json` na pasta do projeto (o caminho p
 
 ## Recursos
 
-- Conversas múltiplas salvas em `data/chats/` (JSON), com busca, fixar, renomear, excluir e exportar em Markdown.
+- Conversas múltiplas salvas em `data/chats/` (JSON), com busca, fixar, renomear, excluir e baixar (Markdown, Word, LibreOffice, PDF, .zip de códigos).
 - Seletor de modelos com busca, agrupamento por provedor e favoritos ★.
 - Respostas em streaming, com botão para interromper (a parte já gerada é salva).
 - Exibe o raciocínio dos modelos que o fornecem (ex.: gpt-oss, Qwen) e qual modelo atendeu no modo `auto`.
 - Editar uma pergunta e reenviar; refazer a última resposta (inclusive com outro modelo).
-- Anexos (até 8 por mensagem, 20 MB cada; arrastar e soltar ou colar): imagens (para modelos com visão), PDF, Word (.docx), texto, CSV e código. O texto dos documentos é extraído no servidor.
+- Anexos (até 20 por mensagem, 50 MB cada): PDF (com OCR), Office, LibreOffice, imagens, código e .zip. O texto é extraído no servidor e o progresso ("Lendo…", "Reconhecendo o texto…") aparece na conversa.
+- Modo programador e downloads de código, documentos e projetos.
 - Markdown, tabelas, código com botão de cópia e fórmulas LaTeX.
 - Instruções do sistema, temperatura, limite de tokens e tamanho do histórico configuráveis.
 - Tema claro/escuro e layout para celular.
@@ -160,7 +196,8 @@ CasaGPT/
 │   └── lib/
 │       ├── providers.js   # listagem de modelos e chat (formato OpenAI)
 │       ├── settings.js    # provedores, presets e leitura do apis.json
-│       ├── attachments.js # anexos e extração de texto (PDF/DOCX)
+│       ├── attachments.js # anexos: PDF com OCR, Office, LibreOffice, planilhas, .zip
+│       ├── chatgpt.js     # ChatGPT pela sua conta (Codex oficial, sem ferramentas)
 │       └── storage.js     # gravação das conversas
 ├── src/                   # interface React
 │   ├── App.jsx
@@ -169,6 +206,7 @@ CasaGPT/
 │   ├── LoginScreen.jsx    # tela de login
 │   ├── SettingsModal.jsx
 │   ├── MarkdownMessage.jsx
+│   ├── codefiles.js       # detecta blocos de código e nomes de arquivo (download/.zip)
 │   ├── api.js
 │   └── styles.css
 ├── start.command / start.bat

@@ -8,6 +8,10 @@ const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 // que é suportado nativamente ou por camada de compatibilidade em cada serviço.
 export const PROVIDER_PRESETS = [
   {
+    id: 'chatgpt', name: 'ChatGPT (sua conta)', baseURL: 'chatgpt://conta', type: 'chatgpt', noKey: true, keyRef: '',
+    docs: 'https://chatgpt.com', note: 'Usa o login da sua assinatura do ChatGPT (Plus/Pro/Business), sem chave de API. Ferramentas desligadas: só texto.'
+  },
+  {
     id: 'freellmapi', name: 'FreeLLM API', baseURL: 'http://127.0.0.1:31415/v1',
     keyRef: 'freellmapi.api_key', docs: 'https://github.com/tashfeenahmed/freellmapi',
     note: 'Roteador local gratuito (FreeLLMAPI). O app precisa estar aberto no computador.'
@@ -56,6 +60,7 @@ function presetToProvider(preset, enabled) {
     apiKey: '',
     keyRef: preset.keyRef || '',
     enabled,
+    ...(preset.type ? { type: preset.type } : {}),
     freeOnly: Boolean(preset.freeOnly),
     modelFilter: '',
     extraModels: '',
@@ -74,6 +79,7 @@ function defaultSettings() {
     favorites: [],
     allowedOrigins: [],
     remoteAccess: false,
+    chatgptAdded: true,
     providers: []
   };
 }
@@ -105,6 +111,12 @@ export function getSettings() {
   const stored = readJSON(SETTINGS_FILE, null);
   if (stored) {
     cache = { ...defaultSettings(), ...stored };
+    // v3.3: adiciona o ChatGPT (login da conta) uma única vez em instalações existentes.
+    if (!stored.chatgptAdded) {
+      if (!cache.providers.some(p => p.id === 'chatgpt')) cache.providers.unshift(presetToProvider(PROVIDER_PRESETS[0], true));
+      cache.chatgptAdded = true;
+      writeJSON(SETTINGS_FILE, cache);
+    }
   } else {
     // Primeira execução: habilita automaticamente os provedores cujas chaves existem em apis.json.
     const base = defaultSettings();
@@ -133,6 +145,7 @@ export function saveSettings(next) {
         apiKey,
         keyRef: String(p.keyRef || '').trim(),
         enabled: Boolean(p.enabled),
+        ...((p.type || previous.type) ? { type: String(p.type || previous.type) } : {}),
         freeOnly: Boolean(p.freeOnly),
         modelFilter: String(p.modelFilter || ''),
         extraModels: String(p.extraModels || ''),

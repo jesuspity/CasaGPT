@@ -507,3 +507,41 @@ a.icon-button { text-decoration: none; }
 .remote-line.err { color: var(--danger); }
 .remote-url { display: flex; align-items: center; gap: 10px; padding: 9px 9px 9px 12px; border-radius: 9px; background: var(--main); border: 1px solid var(--border); }
 .remote-url a { flex: 1; min-width: 0; color: var(--green); font: 600 12px ui-monospace, monospace; overflow-wrap: anywhere; }
+
+/* ---------- v3.3: downloads, modo programador, OCR, ChatGPT ---------- */
+.code-toolbar .code-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-toolbar .code-label em { font-style: normal; color: var(--text); opacity: .85; }
+.code-buttons { display: inline-flex; gap: 4px; flex: 0 0 auto; }
+.download-menu { position: relative; display: inline-flex; }
+.download-dropdown {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; min-width: 250px;
+  background: var(--panel); border: 1px solid var(--border-strong); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 6px; display: flex; flex-direction: column;
+}
+.download-menu.compact .download-dropdown { left: auto; right: 0; }
+.download-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 10px 4px; }
+.download-dropdown a {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 8px;
+  color: var(--text); text-decoration: none; font-size: 13px;
+}
+.download-dropdown a:hover { background: var(--panel-2); }
+.composer-tool.code-toggle.active { color: #fff; background: linear-gradient(135deg, #7c5cff, #4f7cff); border-color: transparent; }
+.composer-tool.code-toggle.active:hover { filter: brightness(1.08); }
+.ocr-badge {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .05em; padding: 1px 5px; border-radius: 5px;
+  background: rgba(124,92,255,.18); color: #a996ff; margin-left: 2px;
+}
+.chatgpt-account { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; margin: 4px 0 10px; font-size: 13px; }
+.chatgpt-account.ok { border-color: rgba(52, 199, 123, .45); }
+.chatgpt-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chatgpt-line > span { flex: 1; min-width: 180px; }
+.chatgpt-account.ok .chatgpt-line > svg { color: #34c77b; }
+.chatgpt-device { display: flex; flex-direction: column; gap: 8px; line-height: 1.5; }
+.chatgpt-device a { word-break: break-all; }
+.device-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 17px; letter-spacing: .12em; padding: 2px 8px; border-radius: 6px; background: rgba(124,92,255,.16); }
+.chatgpt-device .muted-line { color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.chatgpt-err { color: #ff7b7b; display: flex; gap: 6px; align-items: center; }
+@media (max-width: 640px) {
+  .composer-tool.code-toggle span { display: none; }
+  .download-dropdown { min-width: 220px; }
+}

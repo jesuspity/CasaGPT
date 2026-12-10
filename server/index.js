@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import { ROOT, listChats, getChat, saveChat, createChat, deleteChat, newId, uploadPath } from './lib/storage.js';
 import { getSettings, saveSettings, publicSettings } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
-import { processUploads, toProviderMessage } from './lib/attachments.js';
+import { processUploads, toProviderMessage, MAX_FILES, MAX_FILE_SIZE } from './lib/attachments.js';
+import { loginStatus, startLogin, cancelLogin, getLoginState } from './lib/chatgpt.js';
+import { extractCodeBlocks, collectProjectFiles } from '../src/codefiles.js';
 import { login, logout, authenticate, tokenFrom, loadUsers, USERS_FILE } from './lib/auth.js';
 import { startTunnel, stopTunnel, tunnelState } from './lib/tunnel.js';
 
@@ -109,7 +111,19 @@ function ownChat(req, id = req.params.id) {
   return mine ? chat : null;
 }
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 8 } });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_SIZE, files: MAX_FILES },
+  // O navegador envia os nomes em UTF-8 (sem isso, acentos viram "Ã§").
+  defParamCharset: 'utf8'
+});
+
+const CODE_MODE_PROMPT = `MODO PROGRAMADOR ATIVO. Atue como engenheiro de software sênior.
+- Entregue código completo e funcional, pronto para rodar: nunca omita trechos com "...", "resto igual" ou "implemente aqui".
+- Em projetos com vários arquivos, escreva cada arquivo em um bloco de código separado e, na linha imediatamente anterior a cada bloco, escreva o caminho do arquivo em negrito com crases, por exemplo: **\`src/main.py\`**. O usuário baixa os arquivos com esses nomes (e o projeto inteiro em .zip).
+- Inclua README.md com requisitos, instalação e como executar, e os arquivos de dependências (package.json, requirements.txt etc.) quando houver.
+- Prefira soluções robustas: tratamento de erros, validação de entrada e comentários onde ajudarem.
+- Ao alterar um arquivo já entregue, reenvie o arquivo inteiro com o mesmo caminho.`;
 
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(error => {
   console.error(error);
@@ -117,6 +131,12 @@ const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(error => {
   else res.end();
 });
 
+// Login da conta do ChatGPT (via Codex oficial), só para administradores.
+app.get('/api/chatgpt', requireAdmin, wrap(async (req, res) => {
+  res.json({ status: await loginStatus({ force: req.query.force === '1' }), login: getLoginState() });
+}));
+app.post('/api/chatgpt/login', requireAdmin, wrap(async (_req, res) => { clearModelCache(); res.json({ login: startLogin() }); }));
+app.post('/api/chatgpt/cancel', requireAdmin, (_req, res) => res.json({ login: cancelLogin() }));
 function parseModelKey(value) {
   const [providerID, ...rest] = String(value || '').split('::');
   return { providerID, modelID: rest.join('::') };
@@ -229,6 +249,68 @@ app.get('/api/chats/:id/export', (req, res) => {
   res.send(lines.join('\n'));
 });
 
+// Baixa uma resposta (ou a conversa) como Word, LibreOffice, PDF, planilha, apresentação ou os códigos em .zip.
+const DOWNLOAD_TYPES = {
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  odt: 'application/vnd.oasis.opendocument.text',
+  pdf: 'application/pdf',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+  md: 'text/markdown; charset=utf-8',
+  zip: 'application/zip'
+};
+function safeName(text, fallback) {
+  return String(text || '').replace(/[^\p{L}\p{N} _-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
+}
+app.get('/api/chats/:id/download', wrap(async (req, res) => {
+  const chat = ownChat(req);
+  if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
+  const format = String(req.query.format || 'md').toLowerCase();
+  if (!DOWNLOAD_TYPES[format]) return res.status(400).json({ error: 'Formato não suportado.' });
+  const single = req.query.message ? chat.messages.find(m => m.id === req.query.message) : null;
+  if (req.query.message && !single) return res.status(404).json({ error: 'Mensagem não encontrada.' });
+  const base = `${safeName(chat.title, 'conversa')}${single ? ' - resposta' : ''}`;
+  let body;
+  let filename = `${base}.${format}`;
+
+  if (format === 'zip') {
+    const { default: JSZip } = await import('jszip');
+    const texts = (single ? [single] : chat.messages.filter(m => m.role === 'assistant')).map(m => m.text || '');
+    const files = single ? extractCodeBlocks(texts[0]).filter(b => b.code.trim()).map(b => ({ name: b.filename, code: b.code })) : collectProjectFiles(texts);
+    if (!files.length) return res.status(404).json({ error: 'Não há blocos de código para baixar.' });
+    const zip = new JSZip();
+    // Pasta sem acentos: alguns descompactadores antigos (Windows) estragam nomes com acento.
+    const folder = zip.folder(safeName(chat.title.normalize('NFD').replace(/[\u0300-\u036f]/g, ''), 'projeto').replace(/ /g, '-'));
+    for (const file of files) folder.file(file.name, file.code.endsWith('\n') ? file.code : `${file.code}\n`, { unixPermissions: /\.(sh|command|py)$/.test(file.name) ? 0o755 : 0o644 });
+    body = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', platform: 'UNIX' });
+    filename = `${safeName(chat.title, 'projeto')} - codigos.zip`;
+  } else {
+    let markdown;
+    if (single) markdown = single.text || '';
+    else {
+      const lines = [`# ${chat.title}`, '', `_Exportado do Casa GPT em ${new Date().toLocaleString('pt-BR')}_`, ''];
+      for (const m of chat.messages) {
+        lines.push(`## ${m.role === 'user' ? 'Você' : `Casa GPT${m.model ? ` (${m.model})` : ''}`}`, '');
+        if (m.files?.length) lines.push(`Anexos: ${m.files.map(f => f.name).join(', ')}`, '');
+        lines.push(m.text || '', '');
+      }
+      markdown = lines.join('\n');
+    }
+    if (format === 'md') body = Buffer.from(markdown, 'utf8');
+    else {
+      const { OfficeParser } = await import('officeparser');
+      const ast = await OfficeParser.parseOffice(Buffer.from(markdown || ' ', 'utf8'), { fileType: 'md' });
+      const { value } = await ast.to(format, format === 'pdf' ? { pdfConfig: { engine: 'native' } } : undefined);
+      body = Buffer.from(value);
+    }
+  }
+  res.setHeader('Content-Type', DOWNLOAD_TYPES[format]);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  res.send(body);
+}));
+
 // Remove a mensagem indicada e todas as posteriores (usado para editar/refazer).
 app.post('/api/chats/:id/truncate', (req, res) => {
   const chat = ownChat(req);
@@ -243,7 +325,14 @@ app.post('/api/chats/:id/truncate', (req, res) => {
  * Envia uma mensagem e devolve a resposta em streaming (text/event-stream).
  * Campos multipart: text, model ("provedor::modelo"), regenerate ("1" para refazer a última resposta), files[].
  */
-app.post('/api/chats/:id/messages', upload.array('files', 8), wrap(async (req, res) => {
+const uploadFiles = (req, res, next) => upload.array('files', MAX_FILES)(req, res, error => {
+  if (!error) return next();
+  const message = error.code === 'LIMIT_FILE_SIZE' ? `Arquivo maior que ${MAX_FILE_SIZE / 1024 / 1024} MB.`
+    : error.code === 'LIMIT_FILE_COUNT' || error.code === 'LIMIT_UNEXPECTED_FILE' ? `Máximo de ${MAX_FILES} arquivos por mensagem.` : error.message;
+  res.status(400).json({ error: message });
+});
+
+app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   const chat = ownChat(req);
   if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
   const { providerID, modelID } = parseModelKey(req.body?.model);
@@ -251,31 +340,38 @@ app.post('/api/chats/:id/messages', upload.array('files', 8), wrap(async (req, r
   const provider = findProvider(providerID);
   const regenerate = req.body?.regenerate === '1';
   const text = String(req.body?.text || '').trim();
+  if (req.body?.mode !== undefined) chat.mode = req.body.mode === 'code' ? 'code' : 'chat';
 
   if (regenerate) {
     while (chat.messages.length && chat.messages.at(-1).role === 'assistant') chat.messages.pop();
     if (!chat.messages.length) return res.status(400).json({ error: 'Não há mensagem para refazer.' });
-  } else {
-    const files = await processUploads(chat.id, req.files || []);
-    if (!text && !files.length) return res.status(400).json({ error: 'Escreva uma mensagem ou anexe um arquivo.' });
-    chat.messages.push({ id: newId('m'), role: 'user', text, files, createdAt: Date.now() });
-    if (!chat.title || chat.title === 'Nova conversa') chat.title = makeTitle(text, files);
+  } else if (!text && !(req.files || []).length) {
+    return res.status(400).json({ error: 'Escreva uma mensagem ou anexe um arquivo.' });
   }
-  chat.model = req.body.model;
-  saveChat(chat);
 
+  // A partir daqui a resposta é um fluxo de eventos (o OCR de arquivos grandes pode demorar).
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
   const send = payload => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(payload)}\n\n`); };
-  send({ type: 'chat', chat: { id: chat.id, title: chat.title, messages: chat.messages } });
+
+  if (!regenerate) {
+    const files = await processUploads(chat.id, req.files || [], { onStatus: status => send({ type: 'status', status }) });
+    chat.messages.push({ id: newId('m'), role: 'user', text, files, createdAt: Date.now() });
+    if (!chat.title || chat.title === 'Nova conversa') chat.title = makeTitle(text, files);
+    send({ type: 'status', status: '' });
+  }
+  chat.model = req.body.model;
+  saveChat(chat);
+  send({ type: 'chat', chat: { id: chat.id, title: chat.title, mode: chat.mode, messages: chat.messages } });
 
   const settings = getSettings();
   const history = chat.messages.slice(-settings.historyLimit);
   const lastUserIndex = history.map(m => m.role).lastIndexOf('user');
+  const systemPrompt = [settings.systemPrompt?.trim(), chat.mode === 'code' ? CODE_MODE_PROMPT : ''].filter(Boolean).join('\n\n');
   const messages = [
-    ...(settings.systemPrompt?.trim() ? [{ role: 'system', content: settings.systemPrompt.trim() }] : []),
+    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
     ...history.map((m, i) => toProviderMessage(chat.id, m, { includeImages: i >= lastUserIndex - 2 }))
   ];
 
@@ -328,7 +424,7 @@ if (fs.existsSync(DIST)) {
 
 app.listen(PORT, HOST, () => {
   console.log(`\nCasa GPT ${VERSION} rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
-  if (getSettings().remoteAccess || process.env.CASA_TUNNEL === '1') {
+  if ((getSettings().remoteAccess && process.env.CASA_TUNNEL !== '0') || process.env.CASA_TUNNEL === '1') {
     console.log('Acesso de qualquer lugar: iniciando túnel Cloudflare…');
     startTunnel(PORT);
   }

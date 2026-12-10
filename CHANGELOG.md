@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## 3.3.0 — arquivos, programas e ChatGPT
+
+- **PDF digitalizado agora é lido**: OCR automático (português e inglês) quando as páginas são imagens. Antes, esses PDFs chegavam vazios ao modelo.
+- Novos formatos: Word antigo (.doc), Excel (.xlsx/.xls/.xlsm/.xlsb), PowerPoint (.pptx), LibreOffice (.odt/.ods/.odp/.odg), RTF, EPUB e .zip de projetos; texto de imagens por OCR; arquivos de texto do Windows com acentos.
+- Até 20 arquivos por mensagem, 50 MB cada; progresso da leitura aparece na conversa; nomes de arquivo com acento corrigidos.
+- **Modo programador** (`</>`): código completo, um arquivo por bloco, README e dependências.
+- Downloads: botão Baixar em cada bloco de código; respostas e conversas em Word, LibreOffice, PDF, PowerPoint, Excel/Calc e Markdown; projeto com todos os códigos da conversa em .zip.
+- **ChatGPT pela sua conta** (sem chave de API), via Codex oficial da OpenAI, com login próprio do Casa GPT (separado do app Codex) e todas as ferramentas desligadas.
+
 ## 3.2.0 — acesso de qualquer lugar
 
 - Interruptor **Configurações → Geral → Acesso de qualquer lugar**: cria um túnel Cloudflare com endereço HTTPS público (`https://….trycloudflare.com`), sem abrir portas no roteador e sem conta.

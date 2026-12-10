@@ -7,3 +7,4 @@ apis.json
 *.log
 backup-v*/
 users.json
+*.traineddata

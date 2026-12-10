@@ -2,17 +2,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Clipboard, Download, File, FileImage, FileText,
   Menu, MessageSquare, Moon, MoreHorizontal, Paperclip, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw,
-  Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap, LogOut
+  Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap, LogOut, Code2, FileSpreadsheet, FileArchive, Presentation, FileCode
 } from 'lucide-react';
 import MarkdownMessage from './MarkdownMessage.jsx';
+import { extractCodeBlocks } from './codefiles.js';
 import ModelPicker from './ModelPicker.jsx';
 import SettingsModal from './SettingsModal.jsx';
 import ConnectScreen from './ConnectScreen.jsx';
 import LoginScreen from './LoginScreen.jsx';
 import { api, fileUrl, getServer, setToken, IS_HOSTED, OfflineError, AuthError, streamPost, formatTime, prettySize, groupChats } from './api.js';
 
-const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const MAX_FILES = 8;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_FILES = 20;
+const ACCEPT_HINT = 'PDF (inclusive digitalizado), Word, Excel, PowerPoint, LibreOffice, imagens, texto, código e .zip';
 
 function storage(key, fallback) {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
@@ -23,9 +25,59 @@ function store(key, value) {
 
 function fileIcon(file) {
   const mime = file.type || file.mime || '';
+  const name = String(file.name || '').toLowerCase();
   if (mime.startsWith('image/') || file.kind === 'image') return <FileImage size={15} />;
-  if (mime.includes('pdf') || mime.startsWith('text/') || file.kind === 'text' || file.kind === 'pdf') return <FileText size={15} />;
+  if (file.kind === 'sheet' || /\.(xlsx?|xlsm|ods|csv|tsv|numbers)$/.test(name)) return <FileSpreadsheet size={15} />;
+  if (/\.(pptx?|odp|key)$/.test(name)) return <Presentation size={15} />;
+  if (file.kind === 'zip' || name.endsWith('.zip')) return <FileArchive size={15} />;
+  if (mime.includes('pdf') || mime.startsWith('text/') || ['text', 'pdf', 'office', 'doc'].includes(file.kind) || /\.(docx?|odt|rtf|pdf|txt|md)$/.test(name)) return <FileText size={15} />;
   return <File size={15} />;
+}
+
+const DOWNLOADS = [
+  { format: 'docx', label: 'Word (.docx)', icon: FileText },
+  { format: 'odt', label: 'LibreOffice Writer (.odt)', icon: FileText },
+  { format: 'pdf', label: 'PDF', icon: FileText },
+  { format: 'xlsx', label: 'Excel (.xlsx)', icon: FileSpreadsheet, needs: 'table' },
+  { format: 'ods', label: 'LibreOffice Calc (.ods)', icon: FileSpreadsheet, needs: 'table' },
+  { format: 'pptx', label: 'PowerPoint (.pptx)', icon: Presentation },
+  { format: 'odp', label: 'LibreOffice Impress (.odp)', icon: Presentation },
+  { format: 'md', label: 'Markdown (.md)', icon: FileCode },
+  { format: 'zip', label: 'Códigos (.zip)', icon: FileArchive, needs: 'code' }
+];
+
+/** Menu "Baixar" de uma resposta (messageId) ou da conversa inteira. */
+function DownloadMenu({ chatId, messageId, text, texts, compact }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const all = texts || [text || ''];
+  const hasCode = all.some(t => extractCodeBlocks(t).some(b => b.code.trim()));
+  const hasTable = all.some(t => /^\s*\|.*\|\s*$/m.test(t) && /^\s*\|?\s*:?-{3,}/m.test(t));
+  useEffect(() => {
+    if (!open) return;
+    const close = e => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+  if (!chatId) return null;
+  const items = DOWNLOADS.filter(d => !d.needs || (d.needs === 'code' ? hasCode : hasTable));
+  return (
+    <span className={`download-menu ${compact ? 'compact' : ''}`} ref={ref}>
+      {compact
+        ? <button className="icon-button" onClick={() => setOpen(o => !o)} title="Baixar conversa"><Download size={17} /></button>
+        : <button onClick={() => setOpen(o => !o)}><Download size={13} /> Baixar <ChevronDown size={12} /></button>}
+      {open && (
+        <div className="download-dropdown">
+          <div className="download-title">{messageId ? 'Baixar esta resposta como' : 'Baixar a conversa como'}</div>
+          {items.map(({ format, label, icon: Icon }) => (
+            <a key={format} href={fileUrl(`/chats/${chatId}/download?format=${format}${messageId ? `&message=${encodeURIComponent(messageId)}` : ''}`)} onClick={() => setOpen(false)}>
+              <Icon size={14} /> {format === 'zip' && !messageId ? 'Projeto com todos os códigos (.zip)' : label}
+            </a>
+          ))}
+        </div>
+      )}
+    </span>
+  );
 }
 
 function Reasoning({ text, live }) {
@@ -50,7 +102,8 @@ export default function App() {
   const [attachments, setAttachments] = useState([]);
   const [selectedModel, setSelectedModel] = useState(() => storage('casa-gpt-model', ''));
   const [favorites, setFavorites] = useState([]);
-  const [streaming, setStreaming] = useState(null); // { text, reasoning, servedBy }
+  const [streaming, setStreaming] = useState(null); // { text, reasoning, servedBy, status }
+  const [codeMode, setCodeMode] = useState(false);
   const [search, setSearch] = useState('');
   const [theme, setTheme] = useState(() => storage('casa-gpt-theme', 'dark'));
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -213,6 +266,7 @@ export default function App() {
     setDraft('');
     setAttachments([]);
     setEditing(null);
+    setCodeMode(false);
     setSidebarOpen(false);
     setTimeout(() => textareaRef.current?.focus(), 0);
   }
@@ -225,6 +279,7 @@ export default function App() {
       const { chat } = await api(`/chats/${id}`);
       setActiveId(id);
       setMessages(chat.messages || []);
+      setCodeMode(chat.mode === 'code');
       stickToBottom.current = true;
       if (chat.model && modelInfo(chat.model)) setSelectedModel(chat.model);
     } catch (error) {
@@ -234,7 +289,7 @@ export default function App() {
 
   function addFiles(list) {
     const incoming = Array.from(list || []).filter(file => {
-      if (file.size > MAX_FILE_BYTES) { notify(`${file.name} excede o limite de 20 MB.`); return false; }
+      if (file.size > MAX_FILE_BYTES) { notify(`${file.name} excede o limite de 50 MB.`); return false; }
       return true;
     });
     setAttachments(prev => {
@@ -265,6 +320,8 @@ export default function App() {
             setStreaming(s => s && ({ ...s, text: s.text + event.delta }));
           } else if (event.type === 'reasoning') {
             setStreaming(s => s && ({ ...s, reasoning: s.reasoning + event.delta }));
+          } else if (event.type === 'status') {
+            setStreaming(s => s && ({ ...s, status: event.status }));
           } else if (event.type === 'model') {
             setStreaming(s => s && ({ ...s, servedBy: event.model }));
           } else if (event.type === 'done') {
@@ -305,6 +362,7 @@ export default function App() {
     const form = new FormData();
     form.append('text', text);
     form.append('model', selectedModel);
+    form.append('mode', codeMode ? 'code' : 'chat');
     attachments.forEach(file => form.append('files', file));
     setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: attachments.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
     setDraft('');
@@ -321,6 +379,7 @@ export default function App() {
     });
     const form = new FormData();
     form.append('model', selectedModel);
+    form.append('mode', codeMode ? 'code' : 'chat');
     form.append('regenerate', '1');
     await runStream(activeId, form);
   }
@@ -475,7 +534,7 @@ export default function App() {
           </div>
           <div className="topbar-title">{activeChat?.title || (activeId ? 'Conversa' : '')}</div>
           <div className="topbar-right">
-            {activeId && <a className="icon-button" href={fileUrl(`/chats/${activeId}/export`)} title="Exportar conversa"><Download size={17} /></a>}
+            {activeId && <DownloadMenu compact chatId={activeId} texts={messages.filter(m => m.role === 'assistant').map(m => m.text || '')} />}
             <button className="icon-button" onClick={newChat} title="Nova conversa"><Plus size={18} /></button>
             {user.admin && <button className="icon-button" onClick={() => openSettings()} title="Configurações (⌘ ,)"><Settings2 size={17} /></button>}
           </div>
@@ -490,8 +549,8 @@ export default function App() {
               <p>Converse com modelos do FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros. Envie documentos e mantenha tudo salvo no seu computador.</p>
               <div className="suggestion-grid">
                 <button onClick={() => setDraft('Explique este assunto de forma didática, com exemplos práticos: ')}><span className="suggestion-icon violet"><Zap size={17} /></span><span><strong>Aprender algo novo</strong><small>Explicações e exemplos didáticos</small></span></button>
-                <button onClick={() => setDraft('Analise este documento e apresente os principais pontos, riscos e conclusões.')}><span className="suggestion-icon blue"><FileText size={17} /></span><span><strong>Analisar documentos</strong><small>PDF, Word, planilhas CSV e imagens</small></span></button>
-                <button onClick={() => setDraft('Ajude-me a estruturar um plano de trabalho, com etapas e prioridades, para: ')}><span className="suggestion-icon amber"><Clipboard size={17} /></span><span><strong>Organizar ideias</strong><small>Planejamento e produtividade</small></span></button>
+                <button onClick={() => setDraft('Analise este documento e apresente os principais pontos, riscos e conclusões.')}><span className="suggestion-icon blue"><FileText size={17} /></span><span><strong>Analisar documentos</strong><small>PDF, Word, Excel, LibreOffice e imagens</small></span></button>
+                <button onClick={() => { setCodeMode(true); setDraft('Crie um programa completo que '); }}><span className="suggestion-icon amber"><Code2 size={17} /></span><span><strong>Criar um programa</strong><small>Código completo para baixar em .zip</small></span></button>
                 <button onClick={() => setDraft('Revise o texto abaixo, mantendo o sentido e melhorando a clareza:\n\n')}><span className="suggestion-icon green"><Pencil size={17} /></span><span><strong>Escrever e revisar</strong><small>Textos, e-mails e apresentações</small></span></button>
               </div>
             </div>
@@ -519,7 +578,7 @@ export default function App() {
                         <div className="message-files">
                           {message.files.map((file, i) => file.kind === 'image' && file.stored && activeId
                             ? <a key={i} href={fileUrl(`/chats/${activeId}/files/${file.stored}`)} target="_blank" rel="noreferrer" className="message-image"><img src={fileUrl(`/chats/${activeId}/files/${file.stored}`)} alt={file.name} /></a>
-                            : <span className="message-file" key={i} title={file.note || ''}>{fileIcon(file)}{file.name}{file.note && <AlertCircle size={12} className="warn" />}</span>)}
+                            : <span className="message-file" key={i} title={file.note || (file.ocr ? 'Texto reconhecido por OCR' : '')}>{fileIcon(file)}{file.name}{file.ocr && <span className="ocr-badge">OCR</span>}{file.note && <AlertCircle size={12} className="warn" />}</span>)}
                         </div>
                       )}
                       {message.stopped && <div className="message-note">Resposta interrompida.</div>}
@@ -527,6 +586,7 @@ export default function App() {
                       {editing !== message.id && (
                         <div className="message-actions">
                           {message.text && <button onClick={() => copy(message.text)}><Clipboard size={13} /> Copiar</button>}
+                          {message.role === 'assistant' && message.text && activeId && !String(message.id).startsWith('err-') && <DownloadMenu chatId={activeId} messageId={message.id} text={message.text} />}
                           {message.role === 'user' && !sending && !String(message.id).startsWith('local-') && <button onClick={() => { setEditing(message.id); setEditValue(message.text); }}><Pencil size={13} /> Editar</button>}
                           {message.role === 'assistant' && index === lastAssistantIndex && !sending && <button onClick={regenerate}><RotateCcw size={13} /> Refazer{currentModel && info?.key !== currentModel.key ? ` com ${currentModel.name}` : ''}</button>}
                           {message.role === 'assistant' && (message.durationMs || message.usage) && (
@@ -544,7 +604,7 @@ export default function App() {
                   <div className="message-content">
                     <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}</span><span>gerando…</span></div>
                     <Reasoning text={streaming.reasoning} live={!streaming.text} />
-                    {streaming.text ? <MarkdownMessage content={streaming.text} /> : <div className="thinking-label"><span className="thinking-pulse" /> {streaming.reasoning ? 'Raciocinando…' : 'Pensando…'}</div>}
+                    {streaming.text ? <MarkdownMessage content={streaming.text} /> : <div className="thinking-label"><span className="thinking-pulse" /> {streaming.status || (streaming.reasoning ? 'Raciocinando…' : 'Pensando…')}</div>}
                   </div>
                 </article>
               )}
@@ -574,13 +634,15 @@ export default function App() {
               onChange={e => setDraft(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage(); } }}
               onPaste={e => { const files = Array.from(e.clipboardData?.files || []); if (files.length) { e.preventDefault(); addFiles(files); } }}
-              placeholder={dragging ? 'Solte os arquivos aqui…' : 'Envie uma mensagem…'}
+              placeholder={dragging ? 'Solte os arquivos aqui…' : (codeMode ? 'Descreva o programa ou o código que você quer…' : 'Envie uma mensagem…')}
               rows={1}
             />
             <div className="composer-toolbar">
               <div className="composer-tools">
                 <input ref={fileInputRef} type="file" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
-                <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= MAX_FILES || sending} title="Anexar arquivos (imagens, PDF, Word, texto, código)"><Paperclip size={17} /><span>Anexar</span></button>
+                <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= MAX_FILES || sending} title={`Anexar até ${MAX_FILES} arquivos: ${ACCEPT_HINT}`}><Paperclip size={17} /><span>Anexar</span></button>
+                <button className={`composer-tool code-toggle ${codeMode ? 'active' : ''}`} onClick={() => setCodeMode(v => !v)} aria-pressed={codeMode}
+                  title={codeMode ? 'Modo programador ligado: respostas com código completo, um arquivo por bloco, prontos para baixar' : 'Ligar o modo programador (código completo e projetos para baixar)'}><Code2 size={17} /><span>Programador</span></button>
                 <span className="composer-divider" />
                 <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
                   onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />

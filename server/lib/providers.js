@@ -1,4 +1,5 @@
 import { getSettings, resolveKey } from './settings.js';
+import { loginStatus, listModels as listChatGPTModels, streamChatGPT } from './chatgpt.js';
 
 const MODEL_CACHE_MS = 10 * 60 * 1000;
 const modelCache = new Map();
@@ -59,6 +60,21 @@ export async function listProviderModels(provider, { force = false } = {}) {
 
   const started = Date.now();
   let value;
+  if (provider.type === 'chatgpt') {
+    try {
+      const status = await loginStatus({ force });
+      if (!status.installed) throw new Error('Codex não instalado (rode npm install).');
+      if (!status.loggedIn) throw new Error('Entre com sua conta do ChatGPT nas Configurações.');
+      const filters = String(provider.modelFilter || '').split(',').map(f => f.trim().toLowerCase()).filter(Boolean);
+      const list = (await listChatGPTModels()).filter(m => !filters.length || filters.some(f => m.id.toLowerCase().includes(f) || m.name.toLowerCase().includes(f)));
+      const models = list.map(m => ({ ...m, providerID: provider.id, providerName: provider.name, key: `${provider.id}::${m.id}` }));
+      value = { ok: true, models, ms: Date.now() - started };
+    } catch (error) {
+      value = { ok: false, error: error.message, models: [], ms: Date.now() - started };
+    }
+    modelCache.set(provider.id, { key: cacheKey, at: Date.now(), value });
+    return value;
+  }
   try {
     const needsKey = !/127\.0\.0\.1|localhost/.test(provider.baseURL);
     if (needsKey && !resolveKey(provider, settings)) throw new Error('Sem chave de API configurada.');
@@ -109,6 +125,7 @@ function extractError(text) {
  * Eventos: { type: 'text' | 'reasoning', delta } e { type: 'usage', usage }.
  */
 export async function streamChat({ provider, model, messages, signal, onEvent }) {
+  if (provider.type === 'chatgpt') return streamChatGPT({ model, messages, signal, onEvent });
   const settings = getSettings();
   const body = { model, messages, stream: true };
   if (settings.temperature !== undefined && settings.temperature !== null) body.temperature = Number(settings.temperature);
