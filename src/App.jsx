@@ -9,6 +9,7 @@ import { ToolSteps, WorkspacePanel } from './AgentUI.jsx';
 import MarkdownMessage from './MarkdownMessage.jsx';
 import { extractCodeBlocks } from './codefiles.js';
 import ModelPicker from './ModelPicker.jsx';
+import EffortPicker, { effortLabel } from './EffortPicker.jsx';
 import SettingsModal from './SettingsModal.jsx';
 import ConnectScreen from './ConnectScreen.jsx';
 import LoginScreen from './LoginScreen.jsx';
@@ -126,6 +127,8 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [selectedModel, setSelectedModel] = useState(() => storage('casa-gpt-model', ''));
+  // Esforço de raciocínio escolhido para cada modelo ({ "provedor::modelo": "high" }).
+  const [efforts, setEfforts] = useState(() => { try { return JSON.parse(storage('casa-gpt-effort', '{}')) || {}; } catch { return {}; } });
   const [favorites, setFavorites] = useState([]);
   const [streaming, setStreaming] = useState(null); // { text, reasoning, servedBy, status }
   const [mode, setMode] = useState('chat');
@@ -285,6 +288,15 @@ export default function App() {
 
   const modelInfo = useCallback(key => status.models.find(m => m.key === key), [status.models]);
   const currentModel = modelInfo(selectedModel);
+  const currentEffort = currentModel?.effort?.levels?.includes(efforts[selectedModel]) ? efforts[selectedModel] : '';
+  function chooseEffort(level) {
+    setEfforts(prev => {
+      const next = { ...prev };
+      if (level) next[selectedModel] = level; else delete next[selectedModel];
+      store('casa-gpt-effort', JSON.stringify(next));
+      return next;
+    });
+  }
 
   function newChat() {
     if (sending) { notify('Aguarde a resposta atual terminar (ou interrompa).'); return; }
@@ -366,6 +378,9 @@ export default function App() {
             if (window.innerWidth > 1100) setWorkspaceOpen(true);
           } else if (event.type === 'model') {
             setStreaming(s => s && ({ ...s, servedBy: event.model }));
+          } else if (event.type === 'effort') {
+            setStreaming(s => s && ({ ...s, effortIgnored: event.ignored }));
+            notify(`Este modelo não aceitou o esforço “${effortLabel(event.ignored)}”; respondendo no padrão dele.`);
           } else if (event.type === 'done') {
             finalMessage = event.message;
           }
@@ -406,6 +421,7 @@ export default function App() {
     form.append('text', text);
     form.append('model', selectedModel);
     form.append('mode', mode);
+    if (currentEffort) form.append('effort', currentEffort);
     attachments.forEach(file => form.append('files', file));
     setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: attachments.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
     setDraft('');
@@ -423,6 +439,7 @@ export default function App() {
     const form = new FormData();
     form.append('model', selectedModel);
     form.append('mode', mode);
+    if (currentEffort) form.append('effort', currentEffort);
     form.append('regenerate', '1');
     await runStream(activeId, form);
   }
@@ -612,7 +629,8 @@ export default function App() {
                     <div className="message-content">
                       <div className="message-meta">
                         <strong>{message.role === 'assistant' ? 'Casa GPT' : 'Você'}</strong>
-                        {message.role === 'assistant' && message.model && <span className="model-tag">{info?.name || message.model}{message.servedBy ? ` → ${message.servedBy}` : ''} · {message.providerName || message.providerID}</span>}
+                        {message.role === 'assistant' && message.model && <span className="model-tag">{info?.name || message.model}{message.servedBy ? ` → ${message.servedBy}` : ''} · {message.providerName || message.providerID}{message.effort ? ` · esforço ${effortLabel(message.effort).toLowerCase()}` : ''}</span>}
+                        {message.role === 'assistant' && message.effortIgnored && <span className="effort-note" title="O provedor recusou o esforço escolhido; a resposta veio no padrão do modelo.">esforço {effortLabel(message.effortIgnored).toLowerCase()} não aceito</span>}
                         {message.createdAt && <span>{formatTime(message.createdAt)}</span>}
                       </div>
                       {message.reasoning && <Reasoning text={message.reasoning} />}
@@ -651,7 +669,7 @@ export default function App() {
                 <article className="message-row assistant streaming-row">
                   <div className="message-avatar assistant-avatar"><Sparkles size={16} /></div>
                   <div className="message-content">
-                    <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}</span><span>gerando…</span></div>
+                    <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}{currentEffort && !streaming.effortIgnored ? ` · esforço ${effortLabel(currentEffort).toLowerCase()}` : ''}</span><span>gerando…</span></div>
                     <Reasoning text={streaming.reasoning} live={!streaming.text && !streaming.steps.length} />
                     <ToolSteps steps={streaming.steps} live />
                     {streaming.text && <MarkdownMessage content={streaming.text} />}
@@ -696,6 +714,7 @@ export default function App() {
                 <span className="composer-divider" />
                 <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
                   onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />
+                <EffortPicker model={currentModel} value={currentEffort} onChange={chooseEffort} disabled={sending} />
               </div>
               <div className="composer-actions">
                 <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>

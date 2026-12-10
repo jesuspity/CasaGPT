@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { api } from './api.js';
 
-// Login da conta do ChatGPT (assinatura) pelo Codex oficial da OpenAI, com código de dispositivo.
+// Login da conta do ChatGPT (assinatura) pelo Codex oficial da OpenAI: código de dispositivo ou navegador deste computador.
 function ChatGPTAccount() {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
@@ -18,11 +18,16 @@ function ChatGPTAccount() {
     return () => clearTimeout(timer);
   }, [info, waiting, load]);
 
-  async function start() {
+  async function start(method = 'device') {
     setError('');
-    try { const { login } = await api('/chatgpt/login', { method: 'POST' }); setInfo(prev => ({ ...prev, login })); }
+    try { const { login } = await api('/chatgpt/login', { method: 'POST', json: { method } }); setInfo(prev => ({ ...prev, login })); }
     catch (e) { setError(e.message); }
   }
+  const browserButton = (
+    <button className="secondary-button" onClick={() => start('browser')} title="Abre a página de login da OpenAI; o retorno vai para este computador (127.0.0.1:1455), então só funciona num navegador deste computador.">
+      <Globe size={13} /> Entrar pelo navegador (neste computador)
+    </button>
+  );
   async function cancel() {
     const { login } = await api('/chatgpt/cancel', { method: 'POST' });
     setInfo(prev => ({ ...prev, login }));
@@ -35,15 +40,22 @@ function ChatGPTAccount() {
       {!status.installed && <div><AlertCircle size={14} /> O Codex (ponte oficial da OpenAI) não está instalado. Rode <code>npm install</code> na pasta do programa.</div>}
       {status.installed && status.loggedIn && !waiting && (
         <div className="chatgpt-line"><Check size={15} /> <span>Conectado com a sua conta {status.method ? `(${status.method})` : ''}. Os modelos do ChatGPT aparecem na lista.</span>
-          <button className="secondary-button" onClick={start}><LogIn size={13} /> Trocar de conta</button></div>
+          <button className="secondary-button" onClick={() => start()}><LogIn size={13} /> Trocar de conta</button></div>
       )}
       {status.installed && !status.loggedIn && !waiting && (
         <div className="chatgpt-line"><AlertCircle size={15} /> <span>Não conectado.</span>
-          <button className="primary-button" onClick={start}><LogIn size={14} /> Entrar com o ChatGPT</button></div>
+          <button className="primary-button" onClick={() => start()}><LogIn size={14} /> Entrar com o ChatGPT</button>
+          {browserButton}</div>
       )}
       {waiting && (
         <div className="chatgpt-device">
-          {login.status === 'starting' ? <div><LoaderCircle size={14} className="spin" /> Gerando o código de acesso…</div> : (
+          {login.status === 'starting' ? <div><LoaderCircle size={14} className="spin" /> {login.method === 'browser' ? 'Preparando o login…' : 'Gerando o código de acesso…'}</div> : login.method === 'browser' ? (
+            <>
+              <div>1. Neste computador, abra <a href={login.url} target="_blank" rel="noreferrer">a página de login da OpenAI</a> (pode ter aberto sozinha) e entre na sua conta do ChatGPT.</div>
+              <div>2. Ao terminar, a página avisa que o login deu certo e esta tela atualiza sozinha.</div>
+              <div className="muted-line"><LoaderCircle size={13} className="spin" /> Aguardando a confirmação… <button className="link-button" onClick={cancel}>cancelar</button></div>
+            </>
+          ) : (
             <>
               <div>1. Abra <a href={login.url} target="_blank" rel="noreferrer">{login.url}</a> e entre na sua conta do ChatGPT.</div>
               <div>2. Digite este código: <strong className="device-code">{login.code}</strong> <button className="link-button" onClick={() => navigator.clipboard.writeText(login.code)}><Copy size={12} /> copiar</button></div>
@@ -53,6 +65,13 @@ function ChatGPTAccount() {
         </div>
       )}
       {login?.status === 'error' && <div className="chatgpt-err"><AlertCircle size={13} /> {login.error}</div>}
+      {login?.status === 'error' && login.hint === 'device-auth-disabled' && !waiting && (
+        <div className="chatgpt-help">
+          <div><strong>Como resolver (escolha um):</strong></div>
+          <div>• De qualquer lugar: abra as <a href="https://chatgpt.com/#settings/Security" target="_blank" rel="noreferrer">configurações de segurança do ChatGPT <ExternalLink size={11} /></a>, ative <em>login com código de dispositivo para o Codex</em> e clique em <strong>Entrar com o ChatGPT</strong> de novo.</div>
+          <div>• Neste computador: entre pelo navegador, sem mudar nada na conta. {status.loggedIn && browserButton}</div>
+        </div>
+      )}
       {error && <div className="chatgpt-err"><AlertCircle size={13} /> {error}</div>}
     </div>
   );

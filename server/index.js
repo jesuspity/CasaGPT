@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { ROOT, listChats, getChat, saveChat, createChat, deleteChat, newId, uploadPath } from './lib/storage.js';
 import { getSettings, saveSettings, publicSettings } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
+import { normalizeEffort } from './lib/effort.js';
 import { processUploads, toProviderMessage, MAX_FILES, MAX_FILE_SIZE } from './lib/attachments.js';
 import { loginStatus, startLogin, cancelLogin, getLoginState } from './lib/chatgpt.js';
 import { extractCodeBlocks, collectProjectFiles } from '../src/codefiles.js';
@@ -140,7 +141,10 @@ const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(error => {
 app.get('/api/chatgpt', requireAdmin, wrap(async (req, res) => {
   res.json({ status: await loginStatus({ force: req.query.force === '1' }), login: getLoginState() });
 }));
-app.post('/api/chatgpt/login', requireAdmin, wrap(async (_req, res) => { clearModelCache(); res.json({ login: startLogin() }); }));
+app.post('/api/chatgpt/login', requireAdmin, wrap(async (req, res) => {
+  clearModelCache();
+  res.json({ login: startLogin({ method: req.body?.method === 'browser' ? 'browser' : 'device' }) });
+}));
 app.post('/api/chatgpt/cancel', requireAdmin, (_req, res) => res.json({ login: cancelLogin() }));
 function parseModelKey(value) {
   const [providerID, ...rest] = String(value || '').split('::');
@@ -425,6 +429,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   if (!providerID || !modelID) return res.status(400).json({ error: 'Selecione um modelo.' });
   const provider = findProvider(providerID);
   const regenerate = req.body?.regenerate === '1';
+  const effort = normalizeEffort(req.body?.effort);
   const text = String(req.body?.text || '').trim();
   if (req.body?.mode !== undefined) chat.mode = ['code', 'agent'].includes(req.body.mode) ? req.body.mode : 'chat';
   if (chat.mode === 'agent' && !req.user.agent) return res.status(403).json({ error: 'Seu usuário não tem o modo Agente liberado (peça ao administrador: "agente": true no users.json).' });
@@ -484,13 +489,14 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   res.on('close', () => { if (!res.writableFinished) controller.abort(); });
   const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15000);
 
-  const assistant = { id: newId('m'), role: 'assistant', text: '', reasoning: '', model: modelID, providerID, providerName: provider.name, createdAt: Date.now() };
+  const assistant = { id: newId('m'), role: 'assistant', text: '', reasoning: '', model: modelID, providerID, providerName: provider.name, ...(effort ? { effort } : {}), createdAt: Date.now() };
   const started = Date.now();
   const onEvent = event => {
     if (event.type === 'text') assistant.text += event.delta;
     if (event.type === 'reasoning') assistant.reasoning += event.delta;
     if (event.type === 'usage') assistant.usage = event.usage;
     if (event.type === 'model' && event.model && event.model !== modelID) assistant.servedBy = event.model;
+    if (event.type === 'effort') { delete assistant.effort; assistant.effortIgnored = event.ignored; }
     if (event.type === 'tool') {
       assistant.steps ||= [];
       const index = assistant.steps.findIndex(s => s.id === event.step.id);
@@ -501,10 +507,10 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   try {
     if (agentMode) {
       const ctx = { root, network: settings.agentNetwork !== false, allowCommands: settings.agentCommands !== false };
-      if (provider.type === 'chatgpt') await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, agent: ctx });
-      else await runAgent({ provider, model: modelID, messages, ctx, signal: controller.signal, onEvent });
+      if (provider.type === 'chatgpt') await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, agent: ctx, reasoningEffort: effort });
+      else await runAgent({ provider, model: modelID, messages, ctx, signal: controller.signal, onEvent, effort });
     } else {
-      await streamChat({ provider, model: modelID, messages, signal: controller.signal, onEvent });
+      await streamChat({ provider, model: modelID, messages, signal: controller.signal, onEvent, effort });
     }
     if (!assistant.text && !assistant.reasoning && !assistant.steps?.length) assistant.error = 'O modelo não retornou conteúdo.';
   } catch (error) {

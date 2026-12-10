@@ -1,5 +1,6 @@
 import { getSettings, resolveKey } from './settings.js';
 import { loginStatus, listModels as listChatGPTModels, streamChatGPT } from './chatgpt.js';
+import { applyEffort, effortLevels, isEffortError } from './effort.js';
 
 const MODEL_CACHE_MS = 10 * 60 * 1000;
 const modelCache = new Map();
@@ -35,11 +36,12 @@ function normalizeModels(provider, payload) {
       available: m.available !== false,
       vision: Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities.includes('image') : undefined
     }))
+    .map(m => ({ ...m, effort: effortLevels(provider, m.id, m.raw) || undefined }))
     .filter(m => m.id && m.available && !NON_CHAT.test(m.id));
   if (provider.freeOnly) models = models.filter(m => isFree(m.raw));
   if (filters.length) models = models.filter(m => filters.some(f => m.id.toLowerCase().includes(f) || String(m.name).toLowerCase().includes(f)));
   const extra = String(provider.extraModels || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-  for (const id of extra) if (!models.some(m => m.id === id)) models.push({ id, name: id, context: null, manual: true });
+  for (const id of extra) if (!models.some(m => m.id === id)) models.push({ id, name: id, context: null, manual: true, effort: effortLevels(provider, id) || undefined });
   return models
     .map(({ raw, ...rest }) => ({
       ...rest,
@@ -124,21 +126,32 @@ function extractError(text) {
  * Envia a conversa ao provedor com streaming e chama onEvent para cada trecho.
  * Eventos: { type: 'text' | 'reasoning', delta } e { type: 'usage', usage }.
  */
-export async function streamChat({ provider, model, messages, signal, onEvent }) {
-  if (provider.type === 'chatgpt') return streamChatGPT({ model, messages, signal, onEvent });
+/**
+ * Envia o pedido ao provedor com o esforço escolhido. Se o provedor recusar o esforço
+ * (modelo sem raciocínio ou nível não aceito), avisa com { type: 'effort' } e refaz no padrão.
+ */
+async function postChat(provider, settings, body, { signal, effort, onEvent }) {
+  const send = payload => fetch(`${provider.baseURL}/chat/completions`, {
+    method: 'POST', headers: headersFor(provider, settings), body: JSON.stringify(payload), signal
+  });
+  const response = await send(applyEffort(provider, { ...body }, effort));
+  if (response.ok || !effort) return { response };
+  const errorText = await response.text().catch(() => '');
+  if (!isEffortError(response.status, errorText)) return { response, errorText };
+  onEvent?.({ type: 'effort', ignored: effort, detail: extractError(errorText) });
+  return { response: await send(body) };
+}
+
+export async function streamChat({ provider, model, messages, signal, onEvent, effort = '' }) {
+  if (provider.type === 'chatgpt') return streamChatGPT({ model, messages, signal, onEvent, reasoningEffort: effort });
   const settings = getSettings();
   const body = { model, messages, stream: true };
   if (settings.temperature !== undefined && settings.temperature !== null) body.temperature = Number(settings.temperature);
   if (settings.maxTokens > 0) body.max_tokens = settings.maxTokens;
 
-  const response = await fetch(`${provider.baseURL}/chat/completions`, {
-    method: 'POST',
-    headers: headersFor(provider, settings),
-    body: JSON.stringify(body),
-    signal
-  });
+  const { response, errorText } = await postChat(provider, settings, body, { signal, effort, onEvent });
   if (!response.ok || !response.body) {
-    const text = await response.text().catch(() => '');
+    const text = errorText ?? await response.text().catch(() => '');
     const error = new Error(`${provider.name}: ${extractError(text) || `HTTP ${response.status}`}`);
     error.status = response.status;
     throw error;
@@ -187,13 +200,13 @@ export async function streamChat({ provider, model, messages, signal, onEvent })
  * Como streamChat, mas oferecendo ferramentas (function calling). Repassa texto e
  * raciocínio em tempo real e devolve { text, toolCalls, finishReason }.
  */
-export async function streamChatWithTools({ provider, model, messages, tools, signal, onEvent }) {
+export async function streamChatWithTools({ provider, model, messages, tools, signal, onEvent, effort = '' }) {
   const settings = getSettings();
   const body = { model, messages, stream: true, tools, tool_choice: 'auto' };
   if (settings.temperature !== undefined && settings.temperature !== null) body.temperature = Math.min(Number(settings.temperature), 1);
-  const response = await fetch(`${provider.baseURL}/chat/completions`, { method: 'POST', headers: headersFor(provider, settings), body: JSON.stringify(body), signal });
+  const { response, errorText } = await postChat(provider, settings, body, { signal, effort, onEvent });
   if (!response.ok || !response.body) {
-    const text = await response.text().catch(() => '');
+    const text = errorText ?? await response.text().catch(() => '');
     const message = extractError(text) || `HTTP ${response.status}`;
     const noTools = /tool|function/i.test(message) && /support|not available|unsupported|invalid/i.test(message);
     const error = new Error(noTools ? `${provider.name}: este modelo não aceita ferramentas (modo Agente). Escolha outro, por exemplo Groq · GPT OSS 120B ou Gemini. Detalhe: ${message}` : `${provider.name}: ${message}`);

@@ -68,7 +68,9 @@ export function displayArgs(name, args = {}) {
  * Executa o agente. onEvent recebe os eventos normais (text, reasoning, usage, model)
  * e também { type: 'tool', step } e { type: 'files' }.
  */
-export async function runAgent({ provider, model, messages, ctx, signal, onEvent }) {
+export async function runAgent({ provider, model, messages, ctx, signal, onEvent: emit, effort = '' }) {
+  // Se o provedor recusar o esforço escolhido, as próximas etapas já vão no padrão do modelo.
+  const onEvent = event => { if (event.type === 'effort') effort = ''; emit(event); };
   const conversation = [...messages];
   const tools = openAITools();
   const steps = [];
@@ -76,7 +78,7 @@ export async function runAgent({ provider, model, messages, ctx, signal, onEvent
   for (let round = 0; round < MAX_STEPS; round += 1) {
     if (signal?.aborted) break;
     if (wroteText) onEvent({ type: 'text', delta: '\n\n' });
-    const result = await callWithRetry({ provider, model, messages: compact(conversation), tools, signal, onEvent }, onEvent);
+    const result = await callWithRetry({ provider, model, messages: compact(conversation), tools, signal, onEvent, effort }, onEvent);
     if (result.text) wroteText = true;
     if (!result.toolCalls.length) return { steps, finished: true };
 

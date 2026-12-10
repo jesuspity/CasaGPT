@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 3.5.0 — esforço de raciocínio e login do ChatGPT
+
+- Novo botão **Esforço** na barra de mensagem, ao lado do modelo: escolhe quanto o modelo pensa antes de responder (Sem raciocínio, Mínimo, Baixo, Médio, Alto, Muito alto, Máximo, Ultra). Só aparece nos modelos que aceitam o ajuste e mostra apenas os níveis de cada um.
+  - ChatGPT pela sua conta: os níveis e o padrão vêm do próprio ChatGPT para cada modelo (até Ultra).
+  - Groq (GPT OSS, Qwen), Gemini, OpenRouter (modelos que anunciam raciocínio), Ollama (Qwen e outros com raciocínio) e FreeLLM API.
+  - A escolha fica salva para cada modelo e aparece na resposta ("esforço alto"). Vale também no modo Agente.
+  - Se o provedor recusar o nível escolhido, a resposta é refeita no padrão do modelo e a conversa avisa.
+- Login do ChatGPT: novo botão **Entrar pelo navegador (neste computador)**, sem código de dispositivo (retorno para `127.0.0.1:1455`).
+- Quando o ChatGPT recusa o código de dispositivo ("Ative o login com código de dispositivo…"), a tela explica o motivo e mostra as duas saídas: ativar a opção em chatgpt.com → Configurações → Segurança ou entrar pelo navegador.
+- Celular: modelo e esforço passam para uma segunda linha da barra quando não cabem.
+
 ## 3.4.0 — modo Agente: código e chat que manipulam arquivos
 
 - Novo seletor de modo no campo de mensagem: **Chat**, **Programador** e **Agente**.

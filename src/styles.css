@@ -541,6 +541,9 @@ a.icon-button { text-decoration: none; }
 .device-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 17px; letter-spacing: .12em; padding: 2px 8px; border-radius: 6px; background: rgba(124,92,255,.16); }
 .chatgpt-device .muted-line { color: var(--muted); display: flex; align-items: center; gap: 6px; }
 .chatgpt-err { color: #ff7b7b; display: flex; gap: 6px; align-items: center; }
+.chatgpt-help { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2, rgba(127,127,127,.08)); line-height: 1.5; }
+.chatgpt-help a { display: inline-flex; align-items: center; gap: 3px; }
+.chatgpt-help .secondary-button { margin-top: 6px; }
 @media (max-width: 640px) {
   .composer-tool.code-toggle span { display: none; }
   .download-dropdown { min-width: 220px; }
@@ -638,4 +641,30 @@ a.icon-button { text-decoration: none; }
   .mode-option span { display: none; }
   .mode-option.active span { display: inline; }
   .ws-actions { opacity: 1; }
+}
+
+/* ---------- v3.5: esforço de raciocínio ---------- */
+.effort-wrap { position: relative; flex: 0 0 auto; }
+.effort-button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); background: transparent; font-size: 11px; white-space: nowrap; }
+.effort-button:hover:not(:disabled) { color: var(--text); background: var(--panel-2); border-color: var(--border); }
+.effort-button.set { color: var(--accent); border-color: var(--border); }
+.effort-button:disabled { opacity: .55; }
+.effort-menu { position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 45; width: 270px; max-height: min(430px, 70vh); overflow-y: auto; padding: 6px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
+.effort-title { padding: 6px 9px 8px; font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.effort-menu button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; padding: 8px 9px; background: transparent; color: var(--text); border-radius: 7px; text-align: left; }
+.effort-menu button:hover, .effort-menu button.selected { background: var(--panel-2); }
+.effort-menu button span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.effort-menu button strong { font-size: 12px; font-weight: 600; }
+.effort-menu button small { font-size: 10px; color: var(--muted-2); }
+.effort-menu button > svg { color: var(--accent); flex: 0 0 auto; }
+.effort-foot { padding: 7px 9px 4px; font-size: 10px; color: var(--muted-2); border-top: 1px solid var(--border); margin-top: 4px; }
+.effort-note { font-size: 10px; color: #e0a84a; }
+@media (max-width: 700px) {
+  /* No celular, modelo e esforço descem para uma segunda linha em vez de se sobrepor. */
+  .composer-tools { flex-wrap: wrap; row-gap: 6px; }
+  .composer-tools .composer-picker { min-width: 0; max-width: calc(100% - 78px); }
+  .composer-tools .model-hint-button { max-width: 100%; }
+  .effort-button { padding: 5px 6px; }
+  .effort-button > svg:last-child { display: none; }
+  .effort-menu { left: auto; right: 0; width: min(270px, calc(100vw - 24px)); }
 }

@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './storage.js';
 import { displayArgs } from './agent.js';
+import { normalizeEffort } from './effort.js';
 
 const require = createRequire(import.meta.url);
 const WORK_DIR = path.join(DATA_DIR, 'chatgpt-work');
@@ -80,24 +81,49 @@ export async function loginStatus({ force = false } = {}) {
 }
 
 let loginProcess = null;
-let loginState = { status: 'idle', url: '', code: '', error: '' };
+const IDLE = { status: 'idle', method: '', url: '', code: '', error: '', hint: '' };
+let loginState = { ...IDLE };
 
-/** Inicia o login por código de dispositivo: funciona inclusive pelo celular, fora de casa. */
-export function startLogin() {
+/** O ChatGPT vem com o login por código de dispositivo desligado; o Codex avisa para ativar em Segurança. */
+function friendlyLoginError(output) {
+  const tail = output.trim().split('\n').filter(Boolean).slice(-3).join(' ');
+  if (/(dispositivo|device)/i.test(tail) && /(seguran|security|settings|configura)/i.test(tail)) {
+    return { error: 'Sua conta do ChatGPT está com o login por código de dispositivo desligado.', hint: 'device-auth-disabled' };
+  }
+  if (/address already in use|1455/i.test(tail)) {
+    return { error: 'A porta 1455, usada pelo login pelo navegador, está ocupada (outro login do Codex aberto?). Feche-o e tente de novo.', hint: '' };
+  }
+  return { error: output.trim().split('\n').filter(Boolean).at(-1) || 'O login não foi concluído.', hint: '' };
+}
+
+/**
+ * Inicia o login da conta do ChatGPT.
+ * - 'device' (padrão): código de dispositivo; funciona de qualquer lugar, mas precisa estar ativado
+ *   em chatgpt.com → Configurações → Segurança.
+ * - 'browser': login pelo navegador com retorno para 127.0.0.1:1455; só funciona num navegador deste computador.
+ */
+export function startLogin({ method = 'device' } = {}) {
   if (loginProcess) return loginState;
   const script = codexScript();
   if (!script) throw new Error('Codex não instalado. Rode "npm install" na pasta do Casa GPT.');
-  loginState = { status: 'starting', url: '', code: '', error: '' };
+  const browser = method === 'browser';
+  loginState = { ...IDLE, status: 'starting', method: browser ? 'browser' : 'device' };
   // O Codex apaga o login atual ao iniciar um novo: guarda uma cópia para restaurar se o novo não for concluído.
   try { if (fs.existsSync(AUTH_FILE)) fs.copyFileSync(AUTH_FILE, AUTH_BACKUP); } catch { /* sem login anterior */ }
   const isJs = script.endsWith('.js');
-  const child = spawn(isJs ? process.execPath : script, [...(isJs ? [script] : []), 'login', '--device-auth'], {
+  const args = browser ? ['login'] : ['login', '--device-auth'];
+  const child = spawn(isJs ? process.execPath : script, [...(isJs ? [script] : []), ...args], {
     cwd: WORK_DIR, env: codexEnv(), stdio: ['ignore', 'pipe', 'pipe']
   });
   loginProcess = child;
   let output = '';
   const onData = data => {
     output += String(data).replace(/\x1b\[[0-9;]*m/g, '');
+    if (browser) {
+      const url = output.match(/https:\/\/auth\.openai\.com\/oauth\/authorize\S+/);
+      if (url) { loginState.url = url[0]; loginState.status = 'waiting'; }
+      return;
+    }
     const url = output.match(/https:\/\/\S+/);
     const code = output.match(/\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/);
     if (url) loginState.url = url[0].replace(/[.)]+$/, '');
@@ -113,9 +139,10 @@ export function startLogin() {
     statusCache = { at: 0, value: null };
     modelsCache = { at: 0, value: null };
     restoreBackup(code === 0);
-    loginState = child.cancelled ? { status: 'idle', url: '', code: '', error: '' } : code === 0
-      ? { status: 'done', url: '', code: '', error: '' }
-      : { status: 'error', url: '', code: '', error: output.trim().split('\n').filter(Boolean).at(-1) || 'O login não foi concluído.' };
+    const method = loginState.method;
+    loginState = child.cancelled ? { ...IDLE } : code === 0
+      ? { ...IDLE, status: 'done', method }
+      : { ...IDLE, status: 'error', method, ...friendlyLoginError(output) };
   });
   return loginState;
 }
@@ -131,7 +158,7 @@ function restoreBackup(succeeded) {
 export function cancelLogin() {
   if (loginProcess) { loginProcess.cancelled = true; loginProcess.kill('SIGTERM'); }
   loginProcess = null;
-  loginState = { status: 'idle', url: '', code: '', error: '' };
+  loginState = { ...IDLE };
   return loginState;
 }
 
@@ -149,7 +176,13 @@ export async function listModels() {
   const json = JSON.parse(stdout);
   const list = (Array.isArray(json) ? json : json.models || [])
     .filter(m => m && m.slug && m.visibility !== 'hide' && !/review/i.test(m.slug))
-    .map(m => ({ id: m.slug, name: m.display_name || m.slug, description: m.description || '', vision: (m.input_modalities || []).includes('image') }));
+    .map(m => {
+      const levels = (m.supported_reasoning_levels || []).map(level => level?.effort || level).filter(level => typeof level === 'string');
+      return {
+        id: m.slug, name: m.display_name || m.slug, description: m.description || '', vision: (m.input_modalities || []).includes('image'),
+        effort: levels.length ? { levels, default: m.default_reasoning_level || '' } : undefined
+      };
+    });
   modelsCache = { at: Date.now(), value: list };
   return list;
 }
@@ -212,7 +245,7 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
   const args = [
     'exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
     '--sandbox', 'read-only', '-c', 'approval_policy="never"',
-    ...(reasoningEffort ? ['-c', `model_reasoning_effort="${reasoningEffort}"`] : []),
+    ...(normalizeEffort(reasoningEffort) ? ['-c', `model_reasoning_effort="${normalizeEffort(reasoningEffort)}"`] : []),
     ...DISABLED_FEATURES.flatMap(f => ['--disable', f]),
     ...(oss ? ['--oss', '--local-provider', oss] : []),
     ...(agent ? [

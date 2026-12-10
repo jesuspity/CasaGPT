@@ -1,4 +1,4 @@
-# Casa GPT v3.4
+# Casa GPT v3.5
 
 Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, gera programas e documentos para baixar e, no **modo Agente**, cria, edita e executa arquivos numa pasta de trabalho de cada conversa.
 
@@ -89,6 +89,10 @@ O provedor **ChatGPT (sua conta)** usa o login da sua assinatura do ChatGPT (Plu
 2. Abra o endereço mostrado (auth.openai.com), entre na sua conta e digite o código exibido. Funciona também pelo celular.
 3. Os modelos da sua assinatura (ex.: GPT-6.2-Sol, GPT-6.2-Astra) aparecem no seletor.
 
+> **"Ative o login com código de dispositivo…"**: o ChatGPT vem com esse tipo de login desligado. Duas saídas:
+> - Abra [chatgpt.com → Configurações → Segurança](https://chatgpt.com/#settings/Security), ative o **login com código de dispositivo para o Codex** e clique em **Entrar com o ChatGPT** de novo (funciona de qualquer lugar); ou
+> - No próprio computador onde o Casa GPT roda, use **Entrar pelo navegador (neste computador)**: abre a página de login da OpenAI e o retorno vai para `127.0.0.1:1455`, sem mudar nada na conta. Pelo celular ou pelo endereço público isso não funciona.
+
 - O login do Casa GPT fica em `~/.casagpt/codex-home`, **separado** do app Codex do computador e fora do Google Drive. Se um novo login for cancelado ou falhar, o anterior é restaurado.
 - As ferramentas próprias do Codex (terminal, navegador, plugins) ficam **desligadas** e ele roda em modo somente leitura. Nos modos Chat e Programador o ChatGPT só responde texto. No **modo Agente** ele recebe as ferramentas do Casa GPT (as mesmas dos outros provedores, pela pasta de trabalho da conversa e pelo sandbox).
 - O uso conta nos limites da sua assinatura. A resposta chega inteira ao final (sem efeito de digitação).
@@ -156,12 +160,29 @@ No seletor do campo de mensagem escolha **Chat**, **Programador** ou **Agente**.
 
 **Segurança dos comandos (macOS):** cada comando roda num **sandbox do macOS** que só deixa escrever na pasta da conversa, não lê suas outras pastas (Documentos, Google Drive, chaves, `users.json`…), não abre aplicativos, não controla outros programas (AppleScript), não lê a área de transferência, não acessa o Keychain e não alcança serviços do próprio computador (`localhost`). Cada comando tem tempo limite (até 15 min). Em **Configurações → Geral → Modo Agente** dá para desligar a execução de comandos ou o acesso à internet (endereços da rede local ficam sempre bloqueados para downloads). No Windows e no Linux o agente manipula arquivos, mas a execução de comandos fica desativada.
 
+## Esforço de raciocínio
+
+Ao lado do modelo, na barra de mensagem, o botão **Esforço** escolhe quanto o modelo pensa antes de responder. Ele só aparece nos modelos que aceitam o ajuste e mostra apenas os níveis de cada um:
+
+| Provedor | Modelos | Níveis |
+| --- | --- | --- |
+| ChatGPT (sua conta) | todos | os do próprio modelo, com o padrão indicado (ex.: Baixo, Médio, Alto, Muito alto, Máximo, Ultra) |
+| Groq | GPT OSS · Qwen 3 | Baixo, Médio, Alto (Qwen também Sem raciocínio) |
+| Google AI Studio | Gemini 2.5 em diante | Mínimo, Baixo, Médio, Alto |
+| OpenRouter | modelos que anunciam raciocínio | Baixo, Médio, Alto |
+| Ollama, FreeLLM API e outros | pelo nome (gpt-oss, Qwen 3, DeepSeek R1, Gemini…) | conforme o modelo |
+
+- **Padrão** deixa o provedor decidir. A escolha fica salva para cada modelo e aparece na resposta ("esforço alto"). Vale também no modo Agente.
+- Mais esforço deixa a resposta mais cuidadosa, porém mais lenta, e no ChatGPT gasta mais do limite da assinatura (principalmente Máximo e Ultra).
+- Se o provedor recusar o nível escolhido, o Casa GPT refaz o pedido no padrão do modelo e avisa na conversa.
+
 ## Recursos
 
 - Conversas múltiplas salvas em `data/chats/` (JSON), com busca, fixar, renomear, excluir e baixar (Markdown, Word, LibreOffice, PDF, .zip de códigos).
 - Seletor de modelos com busca, agrupamento por provedor e favoritos ★.
 - Respostas em streaming, com botão para interromper (a parte já gerada é salva).
 - Exibe o raciocínio dos modelos que o fornecem (ex.: gpt-oss, Qwen) e qual modelo atendeu no modo `auto`.
+- Esforço de raciocínio por modelo (Baixo, Médio, Alto… até Ultra no ChatGPT).
 - Editar uma pergunta e reenviar; refazer a última resposta (inclusive com outro modelo).
 - Anexos (até 20 por mensagem, 50 MB cada): PDF (com OCR), Office, LibreOffice, imagens, código e .zip. O texto é extraído no servidor e o progresso ("Lendo…", "Reconhecendo o texto…") aparece na conversa.
 - Modo programador e downloads de código, documentos e projetos.
@@ -216,6 +237,7 @@ CasaGPT/
 │   ├── index.js           # API HTTP + streaming
 │   ├── lib/
 │   │   ├── providers.js   # listagem de modelos e chat (formato OpenAI)
+│   │   ├── effort.js      # esforço de raciocínio: níveis por modelo e formato de cada provedor
 │   │   ├── settings.js    # provedores, presets e leitura do apis.json
 │   │   ├── attachments.js # anexos: PDF com OCR, Office, LibreOffice, planilhas, .zip
 │   │   ├── chatgpt.js     # ChatGPT pela sua conta (Codex oficial; ferramentas do Casa GPT no modo Agente)
@@ -229,6 +251,7 @@ CasaGPT/
 │   ├── App.jsx
 │   ├── AgentUI.jsx        # lista de ações e painel Arquivos do modo Agente
 │   ├── ModelPicker.jsx
+│   ├── EffortPicker.jsx   # botão Esforço da barra de mensagem
 │   ├── ConnectScreen.jsx  # tela de conexão do site
 │   ├── LoginScreen.jsx    # tela de login
 │   ├── SettingsModal.jsx
