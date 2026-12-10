@@ -1,5 +1,18 @@
 # Histórico de versões
 
+## 3.6.0 — acesso à internet
+
+- Novo botão **Internet** (globo) na barra de mensagem, ao lado do Esforço: com ele ligado, o modelo pesquisa na internet e lê páginas, PDFs e documentos do Office para responder, citando os links usados.
+  - ChatGPT pela sua conta: usa a busca da própria OpenAI. O terminal e a execução de código continuam desligados.
+  - Groq, Gemini, OpenRouter, FreeLLM API e Ollama (modelos que aceitam ferramentas): ferramentas do Casa GPT `web_search` (DuckDuckGo, com o Bing de reserva) e `read_url` (páginas, PDF, Word, Excel…, em partes de 15 mil caracteres).
+  - Modelos que não aceitam ferramentas respondem sem internet e a conversa avisa ("sem internet").
+  - As pesquisas aparecem ao vivo em **Ações (N)** ("Pesquisou…", "Leu…") e a resposta mostra "internet".
+  - Vale também no modo Agente (respeitando a opção de internet das Configurações).
+- Segurança: só endereços públicos (rede local, `localhost` e `file://` bloqueados, inclusive em redirecionamentos), identificação genérica do leitor e nada além da consulta é enviado aos buscadores.
+- Pesquisas repetidas em 15 minutos usam cache, com intervalo mínimo entre pesquisas para evitar bloqueio.
+- Agente e internet em provedores com limite pequeno (ex.: Groq gratuito): quando o pedido fica grande demais, os resultados são resumidos e o pedido é refeito; chamadas de ferramenta malformadas são repetidas.
+- Celular: modelo, Esforço e Internet cabem na mesma linha.
+
 ## 3.5.0 — esforço de raciocínio e login do ChatGPT
 
 - Novo botão **Esforço** na barra de mensagem, ao lado do modelo: escolhe quanto o modelo pensa antes de responder (Sem raciocínio, Mínimo, Baixo, Médio, Alto, Muito alto, Máximo, Ultra). Só aparece nos modelos que aceitam o ajuste e mostra apenas os níveis de cada um.

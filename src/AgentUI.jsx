@@ -2,14 +2,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle, Check, ChevronDown, ChevronRight, Download, Eye, File, FileArchive, FilePlus, FileText, Folder,
-  FolderOpen, FolderPlus, Globe, Loader2, Pencil, RefreshCw, Search, Terminal, Trash2, Upload, X, ArrowRightLeft, Square
+  FolderOpen, FolderPlus, Globe, Link2, Loader2, Pencil, RefreshCw, Search, Terminal, Trash2, Upload, X, ArrowRightLeft, Square
 } from 'lucide-react';
 import { api, fileUrl, prettySize } from './api.js';
 
 const TOOL_ICONS = {
   list_files: FolderOpen, read_file: Eye, write_file: FilePlus, edit_file: Pencil, delete_path: Trash2,
   move_path: ArrowRightLeft, make_dir: FolderPlus, search_files: Search, run_command: Terminal,
-  create_document: FileText, download_url: Globe
+  create_document: FileText, download_url: Download, web_search: Globe, read_url: Link2
 };
 
 function StepDetails({ step }) {

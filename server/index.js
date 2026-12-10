@@ -6,6 +6,7 @@ import { ROOT, listChats, getChat, saveChat, createChat, deleteChat, newId, uplo
 import { getSettings, saveSettings, publicSettings } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
 import { normalizeEffort } from './lib/effort.js';
+import { WEB_PROMPT } from './lib/web.js';
 import { processUploads, toProviderMessage, MAX_FILES, MAX_FILE_SIZE } from './lib/attachments.js';
 import { loginStatus, startLogin, cancelLogin, getLoginState } from './lib/chatgpt.js';
 import { extractCodeBlocks, collectProjectFiles } from '../src/codefiles.js';
@@ -430,6 +431,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   const provider = findProvider(providerID);
   const regenerate = req.body?.regenerate === '1';
   const effort = normalizeEffort(req.body?.effort);
+  const web = req.body?.web === '1';
   const text = String(req.body?.text || '').trim();
   if (req.body?.mode !== undefined) chat.mode = ['code', 'agent'].includes(req.body.mode) ? req.body.mode : 'chat';
   if (chat.mode === 'agent' && !req.user.agent) return res.status(403).json({ error: 'Seu usuário não tem o modo Agente liberado (peça ao administrador: "agente": true no users.json).' });
@@ -474,22 +476,26 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
     const lines = tree.map(f => (f.type === 'dir' ? `${f.path}/` : f.path));
     workspaceNote = `Conteúdo atual da pasta de trabalho${lines.length >= 300 ? ' (parcial)' : ''}:\n${lines.length ? lines.join('\n') : '(vazia)'}\nExecução de comandos: ${!sandboxAvailable() ? 'indisponível neste sistema' : settings.agentCommands === false ? 'desativada' : 'ativada'}. Internet: ${settings.agentNetwork === false ? 'desativada' : 'ativada'}.`;
   }
-  const systemPrompt = [
-    settings.systemPrompt?.trim(),
-    chat.mode === 'code' ? CODE_MODE_PROMPT : '',
-    agentMode ? AGENT_PROMPT : '',
-    workspaceNote
-  ].filter(Boolean).join('\n\n');
-  const messages = [
-    ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-    ...history.map((m, i) => toProviderMessage(chat.id, m, { includeImages: i >= lastUserIndex - 2 }))
-  ];
+  // Internet: o ChatGPT usa a busca da própria OpenAI; os demais, as ferramentas web_search e read_url do Casa GPT.
+  const webTools = web && provider.type !== 'chatgpt' && (!agentMode || settings.agentNetwork !== false);
+  const historyMessages = history.map((m, i) => toProviderMessage(chat.id, m, { includeImages: i >= lastUserIndex - 2 }));
+  const buildMessages = withWeb => {
+    const systemPrompt = [
+      settings.systemPrompt?.trim(),
+      chat.mode === 'code' ? CODE_MODE_PROMPT : '',
+      agentMode ? AGENT_PROMPT : '',
+      withWeb ? WEB_PROMPT() : '',
+      workspaceNote
+    ].filter(Boolean).join('\n\n');
+    return [...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), ...historyMessages];
+  };
+  const messages = buildMessages(webTools);
 
   const controller = new AbortController();
   res.on('close', () => { if (!res.writableFinished) controller.abort(); });
   const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15000);
 
-  const assistant = { id: newId('m'), role: 'assistant', text: '', reasoning: '', model: modelID, providerID, providerName: provider.name, ...(effort ? { effort } : {}), createdAt: Date.now() };
+  const assistant = { id: newId('m'), role: 'assistant', text: '', reasoning: '', model: modelID, providerID, providerName: provider.name, ...(effort ? { effort } : {}), ...(web ? { web: true } : {}), createdAt: Date.now() };
   const started = Date.now();
   const onEvent = event => {
     if (event.type === 'text') assistant.text += event.delta;
@@ -497,6 +503,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
     if (event.type === 'usage') assistant.usage = event.usage;
     if (event.type === 'model' && event.model && event.model !== modelID) assistant.servedBy = event.model;
     if (event.type === 'effort') { delete assistant.effort; assistant.effortIgnored = event.ignored; }
+    if (event.type === 'web' && event.unsupported) { delete assistant.web; assistant.webIgnored = true; }
     if (event.type === 'tool') {
       assistant.steps ||= [];
       const index = assistant.steps.findIndex(s => s.id === event.step.id);
@@ -507,8 +514,22 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   try {
     if (agentMode) {
       const ctx = { root, network: settings.agentNetwork !== false, allowCommands: settings.agentCommands !== false };
-      if (provider.type === 'chatgpt') await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, agent: ctx, reasoningEffort: effort });
-      else await runAgent({ provider, model: modelID, messages, ctx, signal: controller.signal, onEvent, effort });
+      if (provider.type === 'chatgpt') await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, agent: ctx, reasoningEffort: effort, web });
+      else await runAgent({ provider, model: modelID, messages, ctx, signal: controller.signal, onEvent, effort, toolset: { files: true, web: webTools } });
+    } else if (web && provider.type === 'chatgpt') {
+      await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, reasoningEffort: effort, web: true });
+    } else if (web) {
+      try {
+        await runAgent({
+          provider, model: modelID, messages, signal: controller.signal, onEvent, effort,
+          ctx: { root: null, network: true, allowCommands: false }, toolset: { files: false, web: true }, maxSteps: 25
+        });
+      } catch (error) {
+        // Modelo sem suporte a ferramentas: responde sem internet e avisa.
+        if (!error.noTools || controller.signal.aborted) throw error;
+        onEvent({ type: 'web', unsupported: true });
+        await streamChat({ provider, model: modelID, messages: buildMessages(false), signal: controller.signal, onEvent, effort });
+      }
     } else {
       await streamChat({ provider, model: modelID, messages, signal: controller.signal, onEvent, effort });
     }

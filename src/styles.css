@@ -668,3 +668,14 @@ a.icon-button { text-decoration: none; }
   .effort-button > svg:last-child { display: none; }
   .effort-menu { left: auto; right: 0; width: min(270px, calc(100vw - 24px)); }
 }
+
+/* ---------- v3.6: internet ---------- */
+.web-toggle { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); background: transparent; font-size: 11px; white-space: nowrap; }
+.web-toggle:hover:not(:disabled) { color: var(--text); background: var(--panel-2); border-color: var(--border); }
+.web-toggle.on { color: var(--accent); border-color: var(--border); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.web-toggle:disabled { opacity: .55; }
+@media (max-width: 700px) {
+  .composer-tools .composer-picker { max-width: calc(100% - 124px); }
+  .web-toggle { padding: 5px 7px; }
+  .web-toggle span { display: none; }
+}

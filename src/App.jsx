@@ -3,7 +3,7 @@ import {
   AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, Clipboard, Download, File, FileImage, FileText,
   Menu, MessageSquare, Moon, MoreHorizontal, Paperclip, Pencil, Pin, PinOff, Plus, RefreshCw, RotateCcw,
   Search, Settings2, Sparkles, Square, Sun, Trash2, X, Zap, LogOut, Code2, FileSpreadsheet, FileArchive, Presentation, FileCode,
-  Bot, FolderOpen
+  Bot, FolderOpen, Globe
 } from 'lucide-react';
 import { ToolSteps, WorkspacePanel } from './AgentUI.jsx';
 import MarkdownMessage from './MarkdownMessage.jsx';
@@ -128,6 +128,8 @@ export default function App() {
   const [attachments, setAttachments] = useState([]);
   const [selectedModel, setSelectedModel] = useState(() => storage('casa-gpt-model', ''));
   // Esforço de raciocínio escolhido para cada modelo ({ "provedor::modelo": "high" }).
+  // Internet ligada ou desligada (vale para todos os modelos; fica salvo neste navegador).
+  const [webOn, setWebOn] = useState(() => storage('casa-gpt-web', '0') === '1');
   const [efforts, setEfforts] = useState(() => { try { return JSON.parse(storage('casa-gpt-effort', '{}')) || {}; } catch { return {}; } });
   const [favorites, setFavorites] = useState([]);
   const [streaming, setStreaming] = useState(null); // { text, reasoning, servedBy, status }
@@ -378,6 +380,8 @@ export default function App() {
             if (window.innerWidth > 1100) setWorkspaceOpen(true);
           } else if (event.type === 'model') {
             setStreaming(s => s && ({ ...s, servedBy: event.model }));
+          } else if (event.type === 'web' && event.unsupported) {
+            notify('Este modelo não aceita ferramentas, então respondeu sem internet. Para pesquisar, use o ChatGPT, Groq · GPT OSS ou Gemini.');
           } else if (event.type === 'effort') {
             setStreaming(s => s && ({ ...s, effortIgnored: event.ignored }));
             notify(`Este modelo não aceitou o esforço “${effortLabel(event.ignored)}”; respondendo no padrão dele.`);
@@ -422,6 +426,7 @@ export default function App() {
     form.append('model', selectedModel);
     form.append('mode', mode);
     if (currentEffort) form.append('effort', currentEffort);
+    if (webOn) form.append('web', '1');
     attachments.forEach(file => form.append('files', file));
     setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: attachments.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
     setDraft('');
@@ -440,6 +445,7 @@ export default function App() {
     form.append('model', selectedModel);
     form.append('mode', mode);
     if (currentEffort) form.append('effort', currentEffort);
+    if (webOn) form.append('web', '1');
     form.append('regenerate', '1');
     await runStream(activeId, form);
   }
@@ -629,7 +635,8 @@ export default function App() {
                     <div className="message-content">
                       <div className="message-meta">
                         <strong>{message.role === 'assistant' ? 'Casa GPT' : 'Você'}</strong>
-                        {message.role === 'assistant' && message.model && <span className="model-tag">{info?.name || message.model}{message.servedBy ? ` → ${message.servedBy}` : ''} · {message.providerName || message.providerID}{message.effort ? ` · esforço ${effortLabel(message.effort).toLowerCase()}` : ''}</span>}
+                        {message.role === 'assistant' && message.model && <span className="model-tag">{info?.name || message.model}{message.servedBy ? ` → ${message.servedBy}` : ''} · {message.providerName || message.providerID}{message.effort ? ` · esforço ${effortLabel(message.effort).toLowerCase()}` : ''}{message.web ? ' · internet' : ''}</span>}
+                        {message.role === 'assistant' && message.webIgnored && <span className="effort-note" title="O modelo não aceita ferramentas; a resposta veio sem pesquisar na internet.">sem internet (modelo não aceita)</span>}
                         {message.role === 'assistant' && message.effortIgnored && <span className="effort-note" title="O provedor recusou o esforço escolhido; a resposta veio no padrão do modelo.">esforço {effortLabel(message.effortIgnored).toLowerCase()} não aceito</span>}
                         {message.createdAt && <span>{formatTime(message.createdAt)}</span>}
                       </div>
@@ -669,11 +676,11 @@ export default function App() {
                 <article className="message-row assistant streaming-row">
                   <div className="message-avatar assistant-avatar"><Sparkles size={16} /></div>
                   <div className="message-content">
-                    <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}{currentEffort && !streaming.effortIgnored ? ` · esforço ${effortLabel(currentEffort).toLowerCase()}` : ''}</span><span>gerando…</span></div>
+                    <div className="message-meta"><strong>Casa GPT</strong><span className="model-tag">{currentModel?.name || selectedModel}{streaming.servedBy && streaming.servedBy !== currentModel?.id ? ` → ${streaming.servedBy}` : ''}{currentEffort && !streaming.effortIgnored ? ` · esforço ${effortLabel(currentEffort).toLowerCase()}` : ''}{webOn ? ' · internet' : ''}</span><span>gerando…</span></div>
                     <Reasoning text={streaming.reasoning} live={!streaming.text && !streaming.steps.length} />
                     <ToolSteps steps={streaming.steps} live />
                     {streaming.text && <MarkdownMessage content={streaming.text} />}
-                    {(!streaming.text || streaming.status) && <div className="thinking-label"><span className="thinking-pulse" /> {streaming.status || (streaming.steps.some(st => st.status === 'running') ? 'Trabalhando na pasta…' : streaming.steps.length ? 'Analisando o resultado…' : streaming.reasoning ? 'Raciocinando…' : 'Pensando…')}</div>}
+                    {(!streaming.text || streaming.status) && <div className="thinking-label"><span className="thinking-pulse" /> {streaming.status || (streaming.steps.some(st => st.status === 'running') ? (streaming.steps.some(st => st.status === 'running' && ['web_search', 'read_url'].includes(st.name)) ? 'Pesquisando na internet…' : 'Trabalhando na pasta…') : streaming.steps.length ? 'Analisando o resultado…' : streaming.reasoning ? 'Raciocinando…' : 'Pensando…')}</div>}
                   </div>
                 </article>
               )}
@@ -715,6 +722,11 @@ export default function App() {
                 <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
                   onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />
                 <EffortPicker model={currentModel} value={currentEffort} onChange={chooseEffort} disabled={sending} />
+                <button className={`web-toggle ${webOn ? 'on' : ''}`} disabled={sending} aria-pressed={webOn}
+                  onClick={() => setWebOn(on => { store('casa-gpt-web', on ? '0' : '1'); notify(on ? 'Internet desligada: o modelo responde só com o que sabe.' : 'Internet ligada: o modelo pode pesquisar e ler páginas e PDFs para responder.'); return !on; })}
+                  title={webOn ? 'Internet ligada: o modelo pesquisa e lê páginas quando precisa. Clique para desligar.' : 'Ligar a internet: o modelo pode pesquisar e ler páginas e PDFs para responder.'}>
+                  <Globe size={14} /><span>Internet</span>
+                </button>
               </div>
               <div className="composer-actions">
                 <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>

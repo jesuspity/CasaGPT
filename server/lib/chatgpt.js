@@ -22,8 +22,11 @@ const codexEnv = () => ({ ...process.env, CODEX_HOME, NO_COLOR: '1' });
 const DISABLED_FEATURES = [
   'shell_tool', 'unified_exec', 'shell_snapshot', 'apps', 'plugins', 'remote_plugin', 'browser_use', 'browser_use_external',
   'in_app_browser', 'computer_use', 'hooks', 'view_image', 'multi_agent', 'image_generation', 'tool_suggest', 'sleep_tool',
-  'code_mode_host', 'memories'
+  'code_mode_host', 'code_mode', 'memories'
 ];
+// A busca da OpenAI precisa do "code_mode_host" (estrutura que executa as ferramentas do Codex). Ele só fica
+// ligado com a Internet ligada; terminal (shell_tool/unified_exec) e o "code_mode" continuam desligados.
+const disabledFeatures = web => DISABLED_FEATURES.filter(f => !(web && f === 'code_mode_host'));
 const TIMEOUT_MS = 15 * 60 * 1000;
 
 function codexScript() {
@@ -209,7 +212,7 @@ function writeImages(messages, dir) {
   return files;
 }
 
-function buildPrompt(messages, { agent = false } = {}) {
+function buildPrompt(messages, { agent = false, web = false } = {}) {
   const system = messages.filter(m => m.role === 'system').map(m => textOf(m.content)).join('\n\n');
   const chat = messages.filter(m => m.role !== 'system');
   const last = chat.at(-1);
@@ -217,7 +220,11 @@ function buildPrompt(messages, { agent = false } = {}) {
   return [
     agent
       ? 'Você está respondendo dentro do Casa GPT, no modo Agente. Para trabalhar com arquivos, comandos, documentos e downloads use SOMENTE as ferramentas do servidor MCP "casa" (list_files, read_file, write_file, edit_file, delete_path, move_path, make_dir, search_files, run_command, create_document, download_url). Elas atuam na pasta de trabalho desta conversa. Responda em Markdown.'
-      : 'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda apenas com texto (Markdown). Você não tem acesso a terminal, arquivos ou internet nesta conversa; não tente usar ferramentas.',
+      : web
+        ? 'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda com texto (Markdown). Nesta conversa você PODE pesquisar na internet com a ferramenta de busca (web search): use-a sempre que a pergunta depender de informações atuais, específicas ou que você não tem certeza, confira nas fontes (sites oficiais primeiro) e cite os links. Não invente dados. Você não tem acesso a terminal nem a arquivos nesta conversa.'
+        : 'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda apenas com texto (Markdown). Você não tem acesso a terminal, arquivos ou internet nesta conversa; não tente usar ferramentas.',
+    agent && web ? 'Você também pode pesquisar na internet com a ferramenta de busca (web search) quando precisar; cite as fontes com links.' : '',
+    web ? `Data de hoje: ${new Date().toLocaleDateString('pt-BR')}.` : '',
     system ? `<instrucoes_do_sistema>\n${system}\n</instrucoes_do_sistema>` : '',
     history ? `<historico_da_conversa>\n${history}\n</historico_da_conversa>` : '',
     `<mensagem_atual_do_usuario>\n${textOf(last?.content)}\n</mensagem_atual_do_usuario>`,
@@ -233,7 +240,7 @@ const toml = value => JSON.stringify(value);
  * as ferramentas do Casa GPT (servidor MCP) para trabalhar na pasta de trabalho.
  * oss = 'ollama' usa um modelo local no lugar do ChatGPT (usado em testes).
  */
-export async function streamChatGPT({ model, messages, signal, onEvent, reasoningEffort, agent = null, oss = null }) {
+export async function streamChatGPT({ model, messages, signal, onEvent, reasoningEffort, agent = null, oss = null, web = false }) {
   const status = oss ? { installed: true, loggedIn: true } : await loginStatus();
   if (!status.installed) throw new Error('ChatGPT: o Codex não está instalado. Rode "npm install" na pasta do Casa GPT.');
   if (!status.loggedIn) throw new Error('ChatGPT: entre com sua conta em Configurações → Provedores → ChatGPT.');
@@ -246,7 +253,9 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
     'exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
     '--sandbox', 'read-only', '-c', 'approval_policy="never"',
     ...(normalizeEffort(reasoningEffort) ? ['-c', `model_reasoning_effort="${normalizeEffort(reasoningEffort)}"`] : []),
-    ...DISABLED_FEATURES.flatMap(f => ['--disable', f]),
+    // Busca na internet da própria OpenAI (nada roda neste computador); desligada quando não pedida.
+    '-c', `web_search="${web && !oss ? 'live' : 'disabled'}"`,
+    ...disabledFeatures(web && !oss).flatMap(f => ['--disable', f]),
     ...(oss ? ['--oss', '--local-provider', oss] : []),
     ...(agent ? [
       '-c', `mcp_servers.casa.command=${toml(process.execPath)}`,
@@ -268,7 +277,7 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
   const onAbort = () => child.kill('SIGTERM');
   signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => child.kill('SIGTERM'), agent ? TIMEOUT_MS * 4 : TIMEOUT_MS);
-  child.stdin.end(buildPrompt(messages, { agent: Boolean(agent) }));
+  child.stdin.end(buildPrompt(messages, { agent: Boolean(agent), web }));
   onEvent({ type: 'model', model });
 
   let buffer = '';
@@ -280,6 +289,20 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
   let wroteText = false;
   const handle = event => {
     const item = event.item || {};
+    if (item.type === 'web_search' && (event.type === 'item.started' || event.type === 'item.completed')) {
+      // Pesquisas da busca da OpenAI aparecem na lista de ações, como as ferramentas do Casa GPT.
+      const action = item.action || {};
+      const query = item.query || (action.queries || [])[0] || action.query || '';
+      const url = action.url || '';
+      const step = {
+        id: item.id, name: url ? 'read_url' : 'web_search', args: url ? { url, ...(action.pattern ? { procurar: action.pattern } : {}) } : (query ? { query } : {}),
+        status: event.type === 'item.started' ? 'running' : 'done',
+        summary: url ? (action.pattern ? `Procurou “${action.pattern}” em ${url}` : `Abriu ${url}`) : query ? `Pesquisou “${query.slice(0, 80)}”` : 'Pesquisando na internet…'
+      };
+      onEvent({ type: 'tool', step });
+      if (event.type === 'item.completed') steps.push(step);
+      return;
+    }
     if (agent && item.type === 'mcp_tool_call' && (event.type === 'item.started' || event.type === 'item.completed')) {
       const content = item.result?.content || [];
       const text = content.map(c => c.text || '').join('\n');

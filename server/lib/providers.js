@@ -211,6 +211,7 @@ export async function streamChatWithTools({ provider, model, messages, tools, si
     const noTools = /tool|function/i.test(message) && /support|not available|unsupported|invalid/i.test(message);
     const error = new Error(noTools ? `${provider.name}: este modelo não aceita ferramentas (modo Agente). Escolha outro, por exemplo Groq · GPT OSS 120B ou Gemini. Detalhe: ${message}` : `${provider.name}: ${message}`);
     error.status = response.status;
+    error.noTools = noTools;
     throw error;
   }
   const calls = [];

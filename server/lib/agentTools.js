@@ -2,11 +2,10 @@
 // executar comandos no sandbox, criar documentos Office/LibreOffice e baixar arquivos.
 import fs from 'node:fs';
 import path from 'node:path';
-import dns from 'node:dns/promises';
-import net from 'node:net';
 import { resolvePath, relativePath, listTree } from './workspace.js';
 import { runSandboxed, sandboxAvailable } from './sandbox.js';
 import { extractDocumentText, decodeText } from './attachments.js';
+import { WEB_TOOL_DEFINITIONS, assertPublicUrl, webSearch, readUrl } from './web.js';
 
 const MAX_READ_CHARS = 100_000;
 const MAX_WRITE_BYTES = 5 * 1024 * 1024;
@@ -73,29 +72,14 @@ export const TOOL_DEFINITIONS = [
   }
 ];
 
-/** Formato de ferramentas da API OpenAI (chat/completions). */
-export const openAITools = () => TOOL_DEFINITIONS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+/**
+ * Formato de ferramentas da API OpenAI (chat/completions).
+ * files: ferramentas da pasta de trabalho (modo Agente); web: pesquisa e leitura de páginas.
+ */
+export const openAITools = ({ files = true, web = false } = {}) => [...(files ? TOOL_DEFINITIONS : []), ...(web ? WEB_TOOL_DEFINITIONS : [])]
+  .map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
 
 const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-
-function isPrivateAddress(address) {
-  if (net.isIPv4(address)) {
-    const [a, b] = address.split('.').map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  const v6 = address.toLowerCase();
-  return v6 === '::1' || v6 === '::' || v6.startsWith('fc') || v6.startsWith('fd') || v6.startsWith('fe80') || v6.startsWith('::ffff:127.') || v6.startsWith('::ffff:10.') || v6.startsWith('::ffff:192.168.');
-}
-
-async function assertPublicUrl(raw) {
-  let url;
-  try { url = new URL(raw); } catch { throw new Error('Endereço inválido.'); }
-  if (!/^https?:$/.test(url.protocol)) throw new Error('Só endereços http e https.');
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  const addresses = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true })).map(a => a.address);
-  if (!addresses.length || addresses.some(isPrivateAddress)) throw new Error('Endereços locais ou da rede interna não são permitidos.');
-  return url;
-}
 
 /**
  * Executa uma ferramenta. ctx = { root, network, allowCommands, signal, onOutput }.
@@ -105,6 +89,18 @@ export async function runTool(name, args = {}, ctx) {
   const { root } = ctx;
   const rel = p => relativePath(root, resolvePath(root, p));
   switch (name) {
+    case 'web_search': {
+      if (ctx.network === false) throw new Error('O acesso à internet está desativado.');
+      const { results, output } = await webSearch(args.query, { signal: ctx.signal });
+      return { output, summary: `Pesquisou “${String(args.query).slice(0, 80)}” (${results.length} resultados)` };
+    }
+    case 'read_url': {
+      if (ctx.network === false) throw new Error('O acesso à internet está desativado.');
+      const res = await readUrl(args.url, { signal: ctx.signal, start: args.start });
+      let where = res.url;
+      try { const u = new URL(res.url); where = `${u.hostname}${u.pathname.length > 1 ? u.pathname : ''}`; } catch { /* mantém */ }
+      return { output: res.output, summary: `Leu ${where.slice(0, 90)} (${res.chars.toLocaleString('pt-BR')} caracteres)` };
+    }
     case 'list_files': {
       const { files, skipped, truncated } = listTree(root, args.path || '.', { depth: Math.min(Number(args.depth) || 4, 10), limit: 800 });
       if (!files.length) return { output: '(pasta vazia)', summary: `Listou ${args.path || 'a pasta'} (vazia)` };

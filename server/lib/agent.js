@@ -17,14 +17,24 @@ function clip(text, max) {
   return `${value.slice(0, head)}\n[… ${value.length - max} caracteres omitidos …]\n${value.slice(-(max - head))}`;
 }
 
-/** Resultados antigos de ferramentas viram resumos curtos para economizar tokens a cada rodada. */
-function compact(conversation) {
+/**
+ * Resultados antigos de ferramentas viram resumos curtos para economizar tokens a cada rodada.
+ * budget (caracteres) limita também os recentes, quando o provedor recusa pedidos grandes.
+ */
+function compact(conversation, budget = null) {
   const toolIndexes = conversation.map((m, i) => (m.role === 'tool' ? i : -1)).filter(i => i >= 0);
-  const old = new Set(toolIndexes.slice(0, -KEEP_FULL_RESULTS));
-  return conversation.map((m, i) => (old.has(i) && m.content.length > OLD_RESULT_CHARS
-    ? { ...m, content: `${clip(m.content, OLD_RESULT_CHARS)}\n[resultado antigo resumido; rode de novo ou leia o arquivo se precisar]` }
-    : m));
+  const old = new Set(toolIndexes.slice(0, -(budget ? 1 : KEEP_FULL_RESULTS)));
+  const oldChars = budget ? Math.min(OLD_RESULT_CHARS, Math.floor(budget / 4)) : OLD_RESULT_CHARS;
+  return conversation.map((m, i) => {
+    if (m.role !== 'tool') return m;
+    if (old.has(i) && m.content.length > oldChars) return { ...m, content: `${clip(m.content, oldChars)}\n[resultado antigo resumido; rode de novo ou leia o arquivo se precisar]` };
+    if (budget && m.content.length > budget) return { ...m, content: `${clip(m.content, budget)}\n[resultado cortado para caber no limite do provedor; leia em partes menores se precisar]` };
+    return m;
+  });
 }
+
+/** O provedor recusou o pedido por ser grande demais (contexto ou limite de tokens por minuto). */
+const isTooLarge = error => error.status === 413 || /request too large|too large for model|reduce the length|context length|maximum context|too many tokens|prompt is too long/i.test(error.message || '');
 
 const sleep = (ms, signal) => new Promise(resolve => {
   const timer = setTimeout(resolve, ms);
@@ -37,6 +47,8 @@ async function callWithRetry(params, onEvent) {
     try {
       return await streamChatWithTools(params);
     } catch (error) {
+      // O modelo gerou uma chamada de ferramenta malformada (acontece às vezes no Groq): tenta de novo.
+      if (/could not be parsed|failed_generation|parsing failed|tool_use_failed|tool call validation failed|did not match schema/i.test(error.message) && attempt < 2 && !params.signal?.aborted) continue;
       const limited = [429, 502, 503, 529].includes(error.status) || /rate limit|too many requests|quota|resource.?exhausted|high demand|overloaded|unavailable|try again later/i.test(error.message);
       if (!limited || attempt >= 4 || params.signal?.aborted) throw error;
       const hinted = Number((error.message.match(/(?:try again in|retry after|retry in)\s*([\d.]+)\s*s/i) || [])[1]);
@@ -68,17 +80,30 @@ export function displayArgs(name, args = {}) {
  * Executa o agente. onEvent recebe os eventos normais (text, reasoning, usage, model)
  * e também { type: 'tool', step } e { type: 'files' }.
  */
-export async function runAgent({ provider, model, messages, ctx, signal, onEvent: emit, effort = '' }) {
+export async function runAgent({ provider, model, messages, ctx, signal, onEvent: emit, effort = '', toolset = { files: true, web: false }, maxSteps = MAX_STEPS }) {
   // Se o provedor recusar o esforço escolhido, as próximas etapas já vão no padrão do modelo.
   const onEvent = event => { if (event.type === 'effort') effort = ''; emit(event); };
   const conversation = [...messages];
-  const tools = openAITools();
+  const tools = openAITools(toolset);
   const steps = [];
+  let budget = null; // reduzido quando o provedor recusa pedidos grandes
   let wroteText = false;
-  for (let round = 0; round < MAX_STEPS; round += 1) {
+  for (let round = 0; round < maxSteps; round += 1) {
     if (signal?.aborted) break;
     if (wroteText) onEvent({ type: 'text', delta: '\n\n' });
-    const result = await callWithRetry({ provider, model, messages: compact(conversation), tools, signal, onEvent, effort }, onEvent);
+    let result;
+    for (let shrink = 0; ; shrink += 1) {
+      try {
+        result = await callWithRetry({ provider, model, messages: compact(conversation, budget), tools, signal, onEvent, effort }, onEvent);
+        break;
+      } catch (error) {
+        if (!isTooLarge(error) || shrink >= 3 || signal?.aborted) throw error;
+        budget = Math.floor((budget || MAX_TOOL_OUTPUT) / 2);
+        onEvent({ type: 'status', status: 'Conteúdo grande demais para o limite do provedor; resumindo e tentando de novo…' });
+        await sleep(2000, signal);
+        onEvent({ type: 'status', status: '' });
+      }
+    }
     if (result.text) wroteText = true;
     if (!result.toolCalls.length) return { steps, finished: true };
 
@@ -113,6 +138,6 @@ export async function runAgent({ provider, model, messages, ctx, signal, onEvent
       conversation.push({ role: 'tool', tool_call_id: call.id, content: clip(output, MAX_TOOL_OUTPUT) });
     }
   }
-  if (!signal?.aborted) onEvent({ type: 'text', delta: `\n\n_(Parei após ${MAX_STEPS} etapas. Peça para continuar se a tarefa não terminou.)_` });
+  if (!signal?.aborted) onEvent({ type: 'text', delta: `\n\n_(Parei após ${maxSteps} etapas. Peça para continuar se a tarefa não terminou.)_` });
   return { steps, finished: false };
 }
