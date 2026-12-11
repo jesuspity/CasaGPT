@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 4.3.1 — voz mais natural
+
+- **Voz neural opcional** (Configurações → Geral → Voz neural): síntese de fala por provedor com `/audio/speech` (OpenAI `gpt-4o-mini-tts`, que aceita tom e português do Brasil, ou `tts-1`). A fala é pedida por frases, com pré-carregamento, sem pausas entre elas; se o provedor falhar, volta sozinho para a voz do navegador.
+- **Personalização → Voz** (para cada pessoa): motor (automático, neural ou navegador), escolha da voz do navegador, velocidade e botão "Ouvir exemplo". A escolha automática agora prefere vozes naturais/premium/Google.
+- Testes: 66 no total.
+
 ## 4.3.0 — voz, uso e custo, agendamentos, projetos em pastas
 
 - **Projetos como pastas**: na barra lateral cada projeto abre e fecha como uma pasta, com as conversas dele logo abaixo (como no ChatGPT e no Claude), botão + para começar uma conversa dentro do projeto e "Ver todas" quando passam de 8. A pasta do projeto da conversa aberta abre sozinha.

@@ -7,7 +7,7 @@ import MarkdownMessage from './MarkdownMessage.jsx';
 import ModelPicker from './ModelPicker.jsx';
 import { effortLabel } from './EffortPicker.jsx';
 import { joinDictation } from './VoiceButton.jsx';
-import { speak, stopSpeaking } from './speech.js';
+import { speak, stopSpeaking, loadNeuralStatus } from './speech.js';
 import SettingsModal from './SettingsModal.jsx';
 import ConnectScreen from './ConnectScreen.jsx';
 import LoginScreen from './LoginScreen.jsx';
@@ -268,6 +268,8 @@ export default function App() {
     });
   }
 
+  useEffect(() => { if (user) loadNeuralStatus(true); }, [user]);
+
   function toggleSpeak() {
     setSpeakOn(on => { store('casa-gpt-speak', on ? '0' : '1'); if (on) stopSpeaking(); else notify('Respostas faladas ligadas (voz do navegador).'); return !on; });
   }
@@ -411,7 +413,7 @@ export default function App() {
     abortRef.current = null;
     setStreaming(null);
     if ((speakOnRef.current || voiceChatRef.current) && finalMessage?.text && !finalMessage.error) {
-      speak(finalMessage.text, { onEnd: ok => { if (ok && voiceChatRef.current) voiceRef.current?.start?.(); } });
+      speak(finalMessage.text, { onFallback: m => notify(`Voz neural indisponível (${m}); usei a voz do navegador.`), onEnd: ok => { if (ok && voiceChatRef.current) voiceRef.current?.start?.(); } });
     } else if (voiceChatRef.current) voiceRef.current?.start?.();
     setFilesVersion(v => v + 1);
     refreshChats();

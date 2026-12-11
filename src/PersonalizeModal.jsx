@@ -1,7 +1,42 @@
 import React, { useEffect, useState } from 'react';
-import { Brain, Check, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
+import { AudioLines, Brain, Check, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { Dialog } from './common.jsx';
 import { api } from './api.js';
+import { getVoicePrefs, setVoicePrefs, listBrowserVoices, loadNeuralStatus, speak, stopSpeaking, speechSupported } from './speech.js';
+
+function VoiceTab() {
+  const [prefs, setPrefs] = useState(getVoicePrefs());
+  const [neural, setNeural] = useState(null);
+  const [voices, setVoices] = useState(listBrowserVoices());
+  useEffect(() => {
+    loadNeuralStatus(true).then(setNeural);
+    if (speechSupported) { const update = () => setVoices(listBrowserVoices()); window.speechSynthesis.addEventListener?.('voiceschanged', update); return () => window.speechSynthesis.removeEventListener?.('voiceschanged', update); }
+    return undefined;
+  }, []);
+  const set = patch => setPrefs(setVoicePrefs(patch));
+  const sample = 'Olá! Esta é a voz que vai ler as respostas. Se ela soar robótica, tente outra voz ou ative a voz neural.';
+  return (
+    <div className="voice-tab">
+      <label className="field"><span>Motor de voz</span>
+        <select className="text-input" value={prefs.engine} onChange={e => set({ engine: e.target.value })}>
+          <option value="auto">Automático (neural se estiver configurada, senão a do navegador)</option>
+          <option value="neural">Voz neural (API)</option>
+          <option value="browser">Voz do navegador (offline, nada sai do computador)</option>
+        </select>
+        <small className="muted">{neural?.ready ? `Voz neural pronta: ${neural.provider} · ${neural.model} · ${neural.voice}.` : `Voz neural não configurada. ${neural?.reason || 'O administrador define em Configurações → Geral → Voz neural.'}`}</small>
+      </label>
+      <label className="field"><span>Voz do navegador</span>
+        <select className="text-input" value={prefs.voice} onChange={e => set({ voice: e.target.value })} disabled={!speechSupported}>
+          <option value="">Melhor disponível (automático)</option>
+          {voices.map(v => <option key={v.name} value={v.name}>{v.name} ({v.lang}){v.score >= 130 ? ' ★ natural' : ''}</option>)}
+        </select>
+        <small className="muted">Dica: no Edge, as vozes “Natural” são bem melhores; no Mac, baixe vozes “Premium” ou “Aprimorada” em Ajustes do Sistema → Acessibilidade → Conteúdo falado → Voz do sistema → Gerenciar vozes.</small>
+      </label>
+      <label className="field"><span>Velocidade: {Number(prefs.rate).toFixed(2)}×</span><input type="range" min="0.7" max="1.6" step="0.05" value={prefs.rate} onChange={e => set({ rate: Number(e.target.value) })} /></label>
+      <div className="lib-actions"><button className="primary-button" onClick={() => speak(sample, { onFallback: m => window.alert(`A voz neural falhou (${m}); usei a do navegador.`) })}>Ouvir exemplo</button> <button className="secondary-button" onClick={stopSpeaking}>Parar</button></div>
+    </div>
+  );
+}
 
 export default function PersonalizeModal({ onClose, notify }) {
   const [tab, setTab] = useState('instructions');
@@ -40,8 +75,9 @@ export default function PersonalizeModal({ onClose, notify }) {
       <div className="settings-tabs inner">
         <button className={tab === 'instructions' ? 'active' : ''} onClick={() => setTab('instructions')}><UserRound size={14} /> Instruções</button>
         <button className={tab === 'memory' ? 'active' : ''} onClick={() => setTab('memory')}><Brain size={14} /> Memória <span className="count-pill">{memories.length}</span></button>
+        <button className={tab === 'voice' ? 'active' : ''} onClick={() => setTab('voice')}><AudioLines size={14} /> Voz</button>
       </div>
-      {!prefs ? <div className="settings-loading">Carregando…</div> : tab === 'instructions' ? (
+      {tab === 'voice' ? <VoiceTab /> : !prefs ? <div className="settings-loading">Carregando…</div> : tab === 'instructions' ? (
         <>
           <label className="field"><span>O que devo saber sobre você?</span>
             <textarea className="text-area" rows={5} maxLength={3000} value={prefs.about} onChange={e => { setPrefs({ ...prefs, about: e.target.value }); setSaved(false); }}

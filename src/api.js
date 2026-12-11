@@ -63,6 +63,16 @@ export async function api(path, options = {}) {
   return payload;
 }
 
+/** POST que devolve um arquivo binário (ex.: áudio) como Blob. */
+export async function apiBlob(path, { json, signal } = {}) {
+  const response = await doFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json || {}), signal });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.error || `Erro HTTP ${response.status}`);
+  }
+  return response.blob();
+}
+
 /** Faz POST e lê a resposta em streaming (eventos "data: {...}"). */
 export async function streamPost(path, body, { signal, onEvent }) {
   const response = await doFetch(path, { method: 'POST', body, signal });

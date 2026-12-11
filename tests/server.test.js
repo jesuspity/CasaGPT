@@ -20,6 +20,7 @@ const fake = http.createServer((req, res) => {
   req.on('data', c => { body += c; });
   req.on('end', () => {
     res.setHeader('Content-Type', 'application/json');
+    if (req.url.endsWith('/audio/speech')) { res.setHeader('Content-Type', 'audio/mpeg'); return res.end(Buffer.from('ID3-fake-audio-' + JSON.parse(body).voice + (JSON.parse(body).instructions ? '-instr' : ''))); }
     if (req.url.endsWith('/images/generations')) return res.end(JSON.stringify({ data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' }] }));
     if (req.url.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'fake-1' }, { id: 'fake-2' }] }));
     calls += 1;
@@ -34,7 +35,7 @@ await new Promise(r => fake.listen(0, '127.0.0.1', r));
 const fakePort = fake.address().port;
 
 fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
-  apisFile: path.join(dir, 'nao-existe.json'), chatgptAdded: true, systemPrompt: 'Base.', imageProviderId: 'fake', imageModel: 'img-1',
+  apisFile: path.join(dir, 'nao-existe.json'), chatgptAdded: true, systemPrompt: 'Base.', imageProviderId: 'fake', imageModel: 'img-1', ttsProviderId: 'fake', ttsModel: 'gpt-4o-mini-tts', ttsVoice: 'coral',
   providers: [{ id: 'fake', name: 'Fake', baseURL: `http://127.0.0.1:${fakePort}/v1`, apiKey: 'k', enabled: true }]
 }));
 fs.writeFileSync(process.env.CASA_USERS_FILE, JSON.stringify({ usuarios: [
@@ -211,6 +212,17 @@ test('tarefas agendadas: validação, execução manual e isolamento entre usuá
   assert.equal((await ana('GET', '/schedules')).body.schedules[0].lastStatus, 'ok');
   assert.equal((await ana('DELETE', `/schedules/${task.id}`)).status, 200);
   assert.equal((await fetch(`${API}/schedules`, { headers: { 'x-casa-internal': 'errado', 'x-casa-user': 'ana' } })).status, 401);
+});
+
+test('voz neural: sintetiza pelo provedor configurado e exige login', async () => {
+  assert.equal((await ana('GET', '/tts/config')).body.ready, true);
+  const ok = await fetch(`${API}/tts`, { method: 'POST', headers: { Authorization: `Bearer ${tokens.ana}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'Olá, tudo bem?' }) });
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get('content-type'), /audio/);
+  assert.equal(Buffer.from(await ok.arrayBuffer()).toString(), 'ID3-fake-audio-coral-instr');
+  assert.equal((await fetch(`${API}/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"text":"x"}' })).status, 401);
+  const empty = await fetch(`${API}/tts`, { method: 'POST', headers: { Authorization: `Bearer ${tokens.ana}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '   ' }) });
+  assert.equal(empty.status, 400);
 });
 
 test('conectores: só administradores configuram e segredos não vazam', async () => {

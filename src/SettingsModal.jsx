@@ -283,6 +283,9 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
         historyLimit: settings.historyLimit,
         agentCommands: settings.agentCommands !== false,
         agentNetwork: settings.agentNetwork !== false,
+        ttsProviderId: settings.ttsProviderId || '',
+        ttsModel: settings.ttsModel || '',
+        ttsVoice: settings.ttsVoice || '',
         imageProviderId: settings.imageProviderId || '',
         imageModel: settings.imageModel || '',
         defaultModel: settings.defaultModel,
@@ -355,6 +358,19 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
                 <div className="agent-settings-head"><strong>Modo Agente</strong><small>A IA trabalha numa pasta exclusiva de cada conversa (fica em <code>~/.casagpt/workspaces</code>). Liberado para administradores e para quem tiver <code>"agente": true</code> no users.json.</small></div>
                 <label className="check-line"><input type="checkbox" checked={settings.agentCommands !== false} onChange={e => patch({ agentCommands: e.target.checked })} /><span><strong>Executar comandos e programas</strong><small>Python, Node, npm, git… dentro de um sandbox do macOS: só escreve na pasta da conversa, não lê suas outras pastas, não abre apps e não acessa serviços locais.</small></span></label>
                 <label className="check-line"><input type="checkbox" checked={settings.agentNetwork !== false} onChange={e => patch({ agentNetwork: e.target.checked })} /><span><strong>Acesso à internet</strong><small>Permite instalar pacotes (pip, npm) e baixar arquivos. Endereços da sua rede local continuam bloqueados.</small></span></label>
+              </div>
+              <div className="agent-settings">
+                <div className="agent-settings-head"><strong>Voz neural (respostas faladas)</strong><small>Voz bem mais natural que a do navegador, por um provedor com chave de API que aceite <code>/audio/speech</code> (formato OpenAI): OpenAI com <code>gpt-4o-mini-tts</code> (a melhor; aceita tom e fala português do Brasil) ou <code>tts-1</code>, vozes como <code>nova</code>, <code>coral</code>, <code>alloy</code>, <code>onyx</code>. O texto das respostas é enviado ao provedor para virar áudio. Cada pessoa escolhe o motor em Personalização → Voz.</small></div>
+                <div className="field-row three">
+                  <label className="field"><span>Provedor</span>
+                    <select value={settings.ttsProviderId || ''} onChange={e => patch({ ttsProviderId: e.target.value })}>
+                      <option value="">— desligado —</option>
+                      {settings.providers.filter(p => p.type !== 'chatgpt').map(p => <option key={p.id} value={p.id}>{p.name}{p.keySource || p.noKey ? '' : ' (sem chave)'}</option>)}
+                    </select>
+                  </label>
+                  <label className="field"><span>Modelo de voz</span><input value={settings.ttsModel || ''} onChange={e => patch({ ttsModel: e.target.value })} placeholder="gpt-4o-mini-tts" /></label>
+                  <label className="field"><span>Voz</span><input value={settings.ttsVoice || ''} onChange={e => patch({ ttsVoice: e.target.value })} placeholder="nova" /></label>
+                </div>
               </div>
               <div className="agent-settings">
                 <div className="agent-settings-head"><strong>Geração de imagens</strong><small>Para o comando <code>/imagem descrição</code>. Precisa de um provedor com chave de API que aceite <code>/images/generations</code> (formato OpenAI), como OpenAI (<code>gpt-image-1</code>), Together (<code>black-forest-labs/FLUX.1-schnell</code>) ou Google (<code>imagen-3.0-generate-002</code>). O ChatGPT pela conta não serve para isso.</small></div>

@@ -13,6 +13,7 @@ import { sanitizeEdits, userEditNotes } from '../src/artifacts.js';
 import { runResearch } from './lib/research.js';
 import { generateImage, imageConfig } from './lib/images.js';
 import { usageReport } from './lib/usage.js';
+import { synthesize, ttsConfig } from './lib/tts.js';
 import { INTERNAL_SECRET, listSchedules, createSchedule, updateSchedule, deleteSchedule, runNow, startScheduler } from './lib/schedules.js';
 import { listConnectors, createConnector, updateConnector, deleteConnector, testConnector, enabledConnectors, CONNECTOR_PRESETS } from './lib/connectors.js';
 import { listSkills, createSkill, updateSkill, deleteSkill, importSkills, listAssistants, getAssistant, createAssistant, updateAssistant, deleteAssistant, listTemplates, installTemplate, buildSkillContext } from './lib/skills.js';
@@ -155,6 +156,19 @@ app.put('/api/prefs', userRoute(req => ({ prefs: setPrefs(req.user.username, req
 
 app.get('/api/images/config', userRoute(() => { const c = imageConfig(); return { ready: c.ready, reason: c.reason || '', provider: c.provider?.name || '', model: c.model || '' }; }));
 
+// ---------- Voz neural (síntese de fala) ----------
+app.get('/api/tts/config', userRoute(() => { const c = ttsConfig(); return { ready: c.ready, reason: c.reason || '', provider: c.provider?.name || '', model: c.model || '', voice: c.voice || '' }; }));
+app.post('/api/tts', async (req, res) => {
+  try {
+    const controller = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) controller.abort(); });
+    const { buffer, mime } = await synthesize(req.body?.text, { signal: controller.signal });
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
+  } catch (error) { if (!res.headersSent) res.status(error.status || 500).json({ error: error.message }); }
+});
+
 // ---------- Uso e custo ----------
 app.get('/api/usage', userRoute(req => usageReport(req.user, { days: req.query.days, all: req.query.all === '1' })));
 app.put('/api/usage/prices', requireAdmin, userRoute(req => {
@@ -290,9 +304,9 @@ app.put('/api/settings', wrap(async (req, res) => {
     saveSettings({ favorites: Array.isArray(req.body.favorites) ? req.body.favorites.map(String) : [] });
     return res.json({ ok: true });
   }
-  const allowed = ['apisFile', 'systemPrompt', 'temperature', 'maxTokens', 'historyLimit', 'defaultModel', 'favorites', 'providers', 'allowedOrigins', 'agentCommands', 'agentNetwork', 'imageProviderId', 'imageModel'];
+  const allowed = ['apisFile', 'systemPrompt', 'temperature', 'maxTokens', 'historyLimit', 'defaultModel', 'favorites', 'providers', 'allowedOrigins', 'agentCommands', 'agentNetwork', 'imageProviderId', 'imageModel', 'ttsProviderId', 'ttsModel', 'ttsVoice'];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([key]) => allowed.includes(key)));
-  for (const key of ['imageProviderId', 'imageModel']) if (patch[key] !== undefined) patch[key] = String(patch[key] || '').trim().slice(0, 200);
+  for (const key of ['imageProviderId', 'imageModel', 'ttsProviderId', 'ttsModel', 'ttsVoice']) if (patch[key] !== undefined) patch[key] = String(patch[key] || '').trim().slice(0, 200);
   if (patch.apisFile) patch.apisFile = path.resolve(String(patch.apisFile).trim());
   for (const key of ['agentCommands', 'agentNetwork']) if (patch[key] !== undefined) patch[key] = Boolean(patch[key]);
   if (patch.allowedOrigins !== undefined) {
