@@ -2,13 +2,17 @@ import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs';
-import { ROOT, UPLOADS_DIR, listChats, listTags, getChat, saveChat, createChat, deleteChat, newId, uploadPath } from './lib/storage.js';
+import { ROOT, UPLOADS_DIR, listChats, listTags, getChat, saveChat, createChat, deleteChat, newId, uploadPath, saveUpload } from './lib/storage.js';
 import { getSettings, saveSettings, publicSettings, resolveKey } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
 import { normalizeEffort } from './lib/effort.js';
 import { WEB_PROMPT } from './lib/web.js';
 import { FORMAT_PROMPT } from './lib/formatPrompt.js';
 import { sanitizeEdits, userEditNotes } from '../src/artifacts.js';
+import { runResearch } from './lib/research.js';
+import { generateImage, imageConfig } from './lib/images.js';
+import { listConnectors, createConnector, updateConnector, deleteConnector, testConnector, enabledConnectors, CONNECTOR_PRESETS } from './lib/connectors.js';
+import { listSkills, createSkill, updateSkill, deleteSkill, importSkills, listAssistants, getAssistant, createAssistant, updateAssistant, deleteAssistant, listTemplates, installTemplate, buildSkillContext } from './lib/skills.js';
 import { processUploads, toProviderMessage, MAX_FILES, MAX_FILE_SIZE } from './lib/attachments.js';
 import { loginStatus, startLogin, cancelLogin, getLoginState } from './lib/chatgpt.js';
 import { extractCodeBlocks, collectProjectFiles } from '../src/codefiles.js';
@@ -140,6 +144,33 @@ app.patch('/api/memory/:id', userRoute(req => ({ memory: updateMemory(req.user.u
 app.delete('/api/memory/:id', userRoute(req => ({ ok: deleteMemory(req.user.username, req.params.id) })));
 app.put('/api/prefs', userRoute(req => ({ prefs: setPrefs(req.user.username, req.body || {}) })));
 
+app.get('/api/images/config', userRoute(() => { const c = imageConfig(); return { ready: c.ready, reason: c.reason || '', provider: c.provider?.name || '', model: c.model || '' }; }));
+
+// ---------- Conectores MCP (só administradores) ----------
+app.get('/api/connectors', requireAdmin, userRoute(() => ({ connectors: listConnectors(), presets: CONNECTOR_PRESETS })));
+app.post('/api/connectors', requireAdmin, userRoute(req => ({ connector: createConnector(req.body || {}) })));
+app.put('/api/connectors/:id', requireAdmin, userRoute(req => ({ connector: updateConnector(req.params.id, req.body || {}) })));
+app.delete('/api/connectors/:id', requireAdmin, userRoute(req => ({ ok: deleteConnector(req.params.id) })));
+app.post('/api/connectors/:id/test', requireAdmin, (req, res) => { testConnector(req.params.id).then(r => res.json(r)).catch(e => res.status(e.status || 500).json({ error: e.message })); });
+
+// ---------- Skills, assistentes e modelos prontos ----------
+app.get('/api/library', userRoute(req => ({ skills: listSkills(req.user.username), assistants: listAssistants(req.user.username), templates: listTemplates(req.user.username) })));
+app.post('/api/skills', userRoute(req => ({ skill: createSkill(req.user.username, req.body || {}) })));
+app.put('/api/skills/:id', userRoute(req => ({ skill: updateSkill(req.user.username, req.params.id, req.body || {}) })));
+app.delete('/api/skills/:id', userRoute(req => ({ ok: deleteSkill(req.user.username, req.params.id) })));
+app.post('/api/skills-import', (req, res) => {
+  upload.array('files', 20)(req, res, async error => {
+    try {
+      if (error) throw Object.assign(new Error(error.message), { status: 400 });
+      res.json(await importSkills(req.user.username, req.files || []));
+    } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+});
+app.post('/api/assistants', userRoute(req => ({ assistant: createAssistant(req.user.username, req.body || {}) })));
+app.put('/api/assistants/:id', userRoute(req => ({ assistant: updateAssistant(req.user.username, req.params.id, req.body || {}) })));
+app.delete('/api/assistants/:id', userRoute(req => ({ ok: deleteAssistant(req.user.username, req.params.id) })));
+app.post('/api/library/install', userRoute(req => installTemplate(req.user.username, req.body?.kind === 'assistant' ? 'assistant' : 'skill', String(req.body?.id || ''))));
+
 // ---------- Projetos ----------
 app.get('/api/projects', userRoute(req => ({ projects: listProjects(req.user.username) })));
 app.post('/api/projects', userRoute(req => ({ project: createProject(req.user.username, req.body || {}) })));
@@ -230,8 +261,9 @@ app.put('/api/settings', wrap(async (req, res) => {
     saveSettings({ favorites: Array.isArray(req.body.favorites) ? req.body.favorites.map(String) : [] });
     return res.json({ ok: true });
   }
-  const allowed = ['apisFile', 'systemPrompt', 'temperature', 'maxTokens', 'historyLimit', 'defaultModel', 'favorites', 'providers', 'allowedOrigins', 'agentCommands', 'agentNetwork'];
+  const allowed = ['apisFile', 'systemPrompt', 'temperature', 'maxTokens', 'historyLimit', 'defaultModel', 'favorites', 'providers', 'allowedOrigins', 'agentCommands', 'agentNetwork', 'imageProviderId', 'imageModel'];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([key]) => allowed.includes(key)));
+  for (const key of ['imageProviderId', 'imageModel']) if (patch[key] !== undefined) patch[key] = String(patch[key] || '').trim().slice(0, 200);
   if (patch.apisFile) patch.apisFile = path.resolve(String(patch.apisFile).trim());
   for (const key of ['agentCommands', 'agentNetwork']) if (patch[key] !== undefined) patch[key] = Boolean(patch[key]);
   if (patch.allowedOrigins !== undefined) {
@@ -271,7 +303,9 @@ app.get('/api/chats', (req, res) => {
 app.post('/api/chats', (req, res) => {
   const projectId = String(req.body?.projectId || '');
   if (projectId && !getProject(req.user.username, projectId)) return res.status(400).json({ error: 'Projeto não encontrado.' });
-  const chat = createChat(String(req.body?.title || 'Nova conversa').slice(0, 100), req.user.username, projectId ? { projectId } : {});
+  const assistantId = String(req.body?.assistantId || '');
+  if (assistantId && !getAssistant(req.user.username, assistantId)) return res.status(400).json({ error: 'Assistente não encontrado.' });
+  const chat = createChat(String(req.body?.title || 'Nova conversa').slice(0, 100), req.user.username, { ...(projectId ? { projectId } : {}), ...(assistantId ? { assistantId } : {}) });
   res.json({ chat });
 });
 
@@ -295,13 +329,17 @@ app.patch('/api/chats/:id', (req, res) => {
     if (req.body.projectId && !getProject(req.user.username, req.body.projectId)) return res.status(400).json({ error: 'Projeto não encontrado.' });
     chat.projectId = req.body.projectId;
   }
+  if (typeof req.body?.assistantId === 'string') {
+    if (req.body.assistantId && !getAssistant(req.user.username, req.body.assistantId)) return res.status(400).json({ error: 'Assistente não encontrado.' });
+    chat.assistantId = req.body.assistantId;
+  }
   if (Array.isArray(req.body?.tags)) {
     chat.tags = [...new Set(req.body.tags.map(t => String(t).trim().replace(/\s+/g, ' ').slice(0, 30)).filter(Boolean))].slice(0, 10);
   }
   if (req.body?.artifactEdits && typeof req.body.artifactEdits === 'object') chat.artifactEdits = sanitizeEdits(req.body.artifactEdits);
   // Fixar, arquivar, etiquetar e mover para projeto não mudam a ordem por data.
   saveChat(chat, { touch: typeof req.body?.title === 'string' });
-  res.json({ ok: true, chat: { id: chat.id, title: chat.title, pinned: Boolean(chat.pinned), archived: Boolean(chat.archived), projectId: chat.projectId || '', tags: chat.tags || [] } });
+  res.json({ ok: true, chat: { id: chat.id, title: chat.title, pinned: Boolean(chat.pinned), archived: Boolean(chat.archived), projectId: chat.projectId || '', tags: chat.tags || [], assistantId: chat.assistantId || '' } });
 });
 
 // Ramifica: nova conversa com as mensagens até a indicada (inclusive), para seguir por outro caminho.
@@ -312,7 +350,7 @@ app.post('/api/chats/:id/branch', wrap(async (req, res) => {
   if (index < 0) return res.status(404).json({ error: 'Mensagem não encontrada.' });
   const title = `${chat.title.replace(/ \(ramificação\)$/, '')} (ramificação)`.slice(0, 100);
   const copy = createChat(title, req.user.username, {
-    projectId: chat.projectId || '', tags: chat.tags || [], mode: chat.mode === 'agent' ? 'chat' : (chat.mode || 'chat'), model: chat.model || '',
+    projectId: chat.projectId || '', assistantId: chat.assistantId || '', tags: chat.tags || [], mode: chat.mode === 'agent' ? 'chat' : (chat.mode || 'chat'), model: chat.model || '',
     messages: structuredClone(chat.messages.slice(0, index + 1)),
     artifactEdits: structuredClone(chat.artifactEdits || {})
   });
@@ -567,6 +605,9 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   const regenerate = req.body?.regenerate === '1';
   const effort = normalizeEffort(req.body?.effort);
   const web = req.body?.web === '1';
+  const research = req.body?.research === '1';
+  const connectorsWanted = req.body?.connectors === '1' && req.user.admin;
+  const connectors = connectorsWanted ? enabledConnectors() : [];
   const text = String(req.body?.text || '').trim();
   if (req.body?.mode !== undefined) chat.mode = ['code', 'agent'].includes(req.body.mode) ? req.body.mode : 'chat';
   if (chat.mode === 'agent' && !req.user.agent) return res.status(403).json({ error: 'Seu usuário não tem o modo Agente liberado (peça ao administrador: "agente": true no users.json).' });
@@ -586,6 +627,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   res.flushHeaders?.();
   const send = payload => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(payload)}\n\n`); };
 
+  if (connectorsWanted && provider.type !== 'chatgpt') send({ type: 'connectors', unsupported: true });
   const agentMode = chat.mode === 'agent';
   const root = agentMode ? workspaceDir(chat.id) : null;
   if (!regenerate) {
@@ -615,7 +657,10 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   // Internet: o ChatGPT usa a busca da própria OpenAI; os demais, as ferramentas web_search e read_url do Casa GPT.
   const webTools = web && provider.type !== 'chatgpt' && (!agentMode || settings.agentNetwork !== false);
   const historyMessages = history.map((m, i) => toProviderMessage(chat.id, m, { includeImages: i >= lastUserIndex - 2 }));
-  const userContext = buildUserContext(req.user.username, chat.projectId || '');
+  const userContext = [
+    buildUserContext(req.user.username, chat.projectId || ''),
+    buildSkillContext(req.user.username, { assistantId: chat.assistantId || '', lastUserText: history.filter(m => m.role === 'user').at(-1)?.text || '' })
+  ].filter(Boolean).join('\n\n');
   const buildMessages = withWeb => {
     const systemPrompt = [
       settings.systemPrompt?.trim(),
@@ -652,12 +697,34 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
     send(event);
   };
   try {
-    if (agentMode) {
+    const imageCommand = !regenerate && !agentMode && /^\/imagem(?:\s+([\s\S]*))?$/i.exec(text);
+    if (imageCommand) {
+      const prompt = (imageCommand[1] || '').trim();
+      if (!prompt) onEvent({ type: 'text', delta: 'Escreva o que você quer ver depois do comando, por exemplo: `/imagem um farol ao entardecer, estilo aquarela`.' });
+      else {
+        const config = imageConfig();
+        if (!config.ready) onEvent({ type: 'text', delta: `Ainda não dá para gerar imagens: ${config.reason}` });
+        else {
+          onEvent({ type: 'status', status: `Gerando a imagem com ${config.model}…` });
+          try {
+            const { buffer, mime } = await generateImage(prompt, { signal: controller.signal });
+            const stored = saveUpload(chat.id, { originalname: `imagem.${mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png'}`, buffer });
+            onEvent({ type: 'status', status: '' });
+            onEvent({ type: 'text', delta: `![${prompt.replace(/[\[\]\n]/g, ' ').slice(0, 120)}](__imagens__/${stored})\n\n*Gerada por ${config.model} (${config.provider.name}).*` });
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            onEvent({ type: 'text', delta: `Não consegui gerar a imagem: ${error.message}` });
+          }
+        }
+      }
+    } else if (research && !agentMode) {
+      await runResearch({ provider, model: modelID, messages, signal: controller.signal, onEvent, effort });
+    } else if (agentMode) {
       const ctx = { root, network: settings.agentNetwork !== false, allowCommands: settings.agentCommands !== false };
-      if (provider.type === 'chatgpt') await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, agent: ctx, reasoningEffort: effort, web });
+      if (provider.type === 'chatgpt') await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, agent: ctx, reasoningEffort: effort, web, connectors });
       else await runAgent({ provider, model: modelID, messages, ctx, signal: controller.signal, onEvent, effort, toolset: { files: true, web: webTools } });
-    } else if (web && provider.type === 'chatgpt') {
-      await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, reasoningEffort: effort, web: true });
+    } else if ((web || connectors.length) && provider.type === 'chatgpt') {
+      await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, reasoningEffort: effort, web, connectors });
     } else if (web) {
       try {
         await runAgent({

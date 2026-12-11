@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Archive, ArchiveRestore, Brain, Check, Download, FolderKanban, KeyRound, LogOut, MessageSquare, Moon, MoreHorizontal, Pencil, Pin, PinOff,
-  Plus, Search, Settings2, Sparkles, Sun, Tag, Trash2, X, Pencil as Edit
+  Plus, Search, Settings2, Sparkles, Sun, Tag, Trash2, Wand2, X, Pencil as Edit
 } from 'lucide-react';
 import { fileUrl, groupChats, IS_HOSTED, getServer } from './api.js';
 
@@ -11,7 +11,7 @@ export const MOD = isMac ? '⌘' : 'Ctrl';
 export default function Sidebar({
   open, onClose, version, user, theme, onToggleTheme, status, enabledProviders,
   chats, tags, projects, view, onView, query, onQuery, activeId,
-  onNewChat, onOpenChat, onChatAction, onNewProject, onEditProject, onOpenSettings, onOpenPersonalize, onOpenAccount, onSignOut
+  onNewChat, onOpenChat, onChatAction, onNewProject, onEditProject, onOpenSettings, onOpenPersonalize, onOpenAccount, onSignOut, onOpenLibrary, library
 }) {
   const [menuChat, setMenuChat] = useState(null);
   const [renaming, setRenaming] = useState(null);
@@ -53,6 +53,9 @@ export default function Sidebar({
       </div>
 
       <div className="side-scroll">
+        <button className="library-link" onClick={onOpenLibrary}>
+          <Wand2 size={15} /><span>Assistentes e skills</span><em>{(library?.assistants?.length || 0) + (library?.skills?.length || 0) || ''}</em>
+        </button>
         <div className="history-heading">
           <span>Projetos</span>
           <button className="icon-button small" onClick={onNewProject} title="Novo projeto"><Plus size={14} /></button>

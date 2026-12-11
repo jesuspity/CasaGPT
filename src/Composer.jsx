@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { AlertCircle, ArrowUp, Bot, Code2, Globe, MessageSquare, Paperclip, Square, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowUp, Bot, Code2, Globe, MessageSquare, Paperclip, Plug, Square, Telescope, X } from 'lucide-react';
 import ModelPicker from './ModelPicker.jsx';
 import EffortPicker from './EffortPicker.jsx';
 import VoiceButton, { joinDictation } from './VoiceButton.jsx';
@@ -36,9 +36,16 @@ function ModeSwitch({ mode, onChange, allowAgent, disabled }) {
 export default function Composer({
   draft, setDraft, attachments, setAttachments, addFiles, dragging, mode, onMode, user, sending, status,
   selectedModel, onSelectModel, favorites, onToggleFavorite, onRefresh, onOpenSettings, currentModel, currentEffort, onEffort,
-  webOn, onToggleWeb, dictationInterim, setDictationInterim, voiceRef, notify, onSend, onStop, textareaRef
+  webOn, onToggleWeb, researchOn, onToggleResearch, connectorsAvailable, connectorsOn, onToggleConnectors, skills = [], dictationInterim, setDictationInterim, voiceRef, notify, onSend, onStop, textareaRef
 }) {
   const fileInputRef = useRef(null);
+  // Menu de skills: aparece quando a mensagem é só "/" ou "/pedaço-do-nome".
+  const [slashIndex, setSlashIndex] = useState(0);
+  const slash = /^\/([a-z0-9-]*)$/i.exec(draft);
+  const slashMatches = slash ? skills.filter(s => s.name.includes(slash[1].toLowerCase())).slice(0, 8) : [];
+  const slashOpen = slashMatches.length > 0 && !sending;
+  useEffect(() => { setSlashIndex(0); }, [slash?.[1]]);
+  const pickSkill = skill => { setDraft(`/${skill.name} `); setTimeout(() => textareaRef.current?.focus(), 0); };
 
   // Ajusta a altura do campo de texto ao conteúdo.
   useEffect(() => {
@@ -65,12 +72,30 @@ export default function Composer({
             ))}
           </div>
         )}
+        {slashOpen && (
+          <div className="slash-menu" role="listbox" aria-label="Skills">
+            {slashMatches.map((skill, i) => (
+              <button key={skill.id} role="option" aria-selected={i === slashIndex} className={i === slashIndex ? 'on' : ''}
+                onMouseDown={e => { e.preventDefault(); pickSkill(skill); }} onMouseEnter={() => setSlashIndex(i)}>
+                <b>/{skill.name}</b><small>{skill.description}</small>
+              </button>
+            ))}
+          </div>
+        )}
         {dictationInterim && <div className="dictation-live" aria-live="polite"><span className="thinking-pulse" /> {dictationInterim}</div>}
         <textarea
           ref={textareaRef}
           value={draft}
           onChange={e => setDraft(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }}
+          onKeyDown={e => {
+            if (slashOpen) {
+              if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIndex(i => (i + 1) % slashMatches.length); return; }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIndex(i => (i - 1 + slashMatches.length) % slashMatches.length); return; }
+              if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickSkill(slashMatches[slashIndex]); return; }
+              if (e.key === 'Escape') { e.preventDefault(); setDraft(''); return; }
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); }
+          }}
           onPaste={e => { const files = Array.from(e.clipboardData?.files || []); if (files.length) { e.preventDefault(); addFiles(files); } }}
           placeholder={dragging ? 'Solte os arquivos aqui…' : PLACEHOLDERS[mode]}
           rows={1}
@@ -88,6 +113,18 @@ export default function Composer({
               title={webOn ? 'Internet ligada: o modelo pesquisa e lê páginas quando precisa. Clique para desligar.' : 'Ligar a internet: o modelo pode pesquisar e ler páginas e PDFs para responder.'}>
               <Globe size={14} /><span>Internet</span>
             </button>
+            {mode !== 'agent' && (
+              <button className={`web-toggle research ${researchOn ? 'on' : ''}`} disabled={sending} aria-pressed={researchOn} onClick={onToggleResearch}
+                title={researchOn ? 'Pesquisa profunda ligada para a próxima mensagem: planeja, pesquisa, lê várias fontes e escreve um relatório com citações (leva alguns minutos). Clique para desligar.' : 'Pesquisa profunda: para a próxima mensagem, pesquisa na internet em várias etapas e entrega um relatório com fontes.'}>
+                <Telescope size={14} /><span>Pesquisa profunda</span>
+              </button>
+            )}
+            {connectorsAvailable && (
+              <button className={`web-toggle ${connectorsOn ? 'on' : ''}`} disabled={sending} aria-pressed={connectorsOn} onClick={onToggleConnectors}
+                title={connectorsOn ? 'Conectores ligados (só no ChatGPT): o modelo pode usar os serviços conectados, como o Notion. Clique para desligar.' : 'Ligar os conectores (Notion e outros serviços) para o ChatGPT usar nesta conversa.'}>
+                <Plug size={14} /><span>Conectores</span>
+              </button>
+            )}
           </div>
           <div className="composer-actions">
             <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>

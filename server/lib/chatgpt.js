@@ -13,6 +13,7 @@ import { DATA_DIR } from './storage.js';
 import { displayArgs } from './agent.js';
 import { normalizeEffort } from './effort.js';
 
+import { codexConnectorArgs, connectorPrompt } from './connectors.js';
 const require = createRequire(import.meta.url);
 const WORK_DIR = path.join(DATA_DIR, 'chatgpt-work');
 const CODEX_HOME = process.env.CASA_CODEX_HOME || path.join(os.homedir(), '.casagpt', 'codex-home');
@@ -24,8 +25,8 @@ const DISABLED_FEATURES = [
   'in_app_browser', 'computer_use', 'hooks', 'view_image', 'multi_agent', 'image_generation', 'tool_suggest', 'sleep_tool',
   'code_mode_host', 'code_mode', 'memories'
 ];
-// A busca da OpenAI precisa do "code_mode_host" (estrutura que executa as ferramentas do Codex). Ele só fica
-// ligado com a Internet ligada; terminal (shell_tool/unified_exec) e o "code_mode" continuam desligados.
+// A busca da OpenAI e as ferramentas MCP (modo Agente e conectores) precisam do "code_mode_host" (estrutura que
+// executa as ferramentas do Codex). Ele só fica ligado nesses casos; terminal (shell_tool/unified_exec) e o "code_mode" continuam desligados.
 const disabledFeatures = web => DISABLED_FEATURES.filter(f => !(web && f === 'code_mode_host'));
 const TIMEOUT_MS = 15 * 60 * 1000;
 
@@ -212,7 +213,7 @@ function writeImages(messages, dir) {
   return files;
 }
 
-function buildPrompt(messages, { agent = false, web = false } = {}) {
+function buildPrompt(messages, { agent = false, web = false, connectors = [] } = {}) {
   const system = messages.filter(m => m.role === 'system').map(m => textOf(m.content)).join('\n\n');
   const chat = messages.filter(m => m.role !== 'system');
   const last = chat.at(-1);
@@ -220,9 +221,12 @@ function buildPrompt(messages, { agent = false, web = false } = {}) {
   return [
     agent
       ? 'Você está respondendo dentro do Casa GPT, no modo Agente. Para trabalhar com arquivos, comandos, documentos e downloads use SOMENTE as ferramentas do servidor MCP "casa" (list_files, read_file, write_file, edit_file, delete_path, move_path, make_dir, search_files, run_command, create_document, download_url). Elas atuam na pasta de trabalho desta conversa. Responda em Markdown.'
+      : connectors.length && !web
+        ? 'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda com texto (Markdown). Você não tem terminal, arquivos locais nem internet; as únicas ferramentas permitidas são as dos conectores descritos abaixo.'
       : web
         ? 'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda com texto (Markdown). Nesta conversa você PODE pesquisar na internet com a ferramenta de busca (web search): use-a sempre que a pergunta depender de informações atuais, específicas ou que você não tem certeza, confira nas fontes (sites oficiais primeiro) e cite os links. Não invente dados. Você não tem acesso a terminal nem a arquivos nesta conversa.'
         : 'Você está respondendo dentro do Casa GPT, um aplicativo de chat. Responda apenas com texto (Markdown). Você não tem acesso a terminal, arquivos ou internet nesta conversa; não tente usar ferramentas.',
+    connectors.length ? connectorPrompt(connectors) : '',
     agent && web ? 'Você também pode pesquisar na internet com a ferramenta de busca (web search) quando precisar; cite as fontes com links.' : '',
     web ? `Data de hoje: ${new Date().toLocaleDateString('pt-BR')}.` : '',
     system ? `<instrucoes_do_sistema>\n${system}\n</instrucoes_do_sistema>` : '',
@@ -240,7 +244,7 @@ const toml = value => JSON.stringify(value);
  * as ferramentas do Casa GPT (servidor MCP) para trabalhar na pasta de trabalho.
  * oss = 'ollama' usa um modelo local no lugar do ChatGPT (usado em testes).
  */
-export async function streamChatGPT({ model, messages, signal, onEvent, reasoningEffort, agent = null, oss = null, web = false }) {
+export async function streamChatGPT({ model, messages, signal, onEvent, reasoningEffort, agent = null, oss = null, web = false, connectors = [] }) {
   const status = oss ? { installed: true, loggedIn: true } : await loginStatus();
   if (!status.installed) throw new Error('ChatGPT: o Codex não está instalado. Rode "npm install" na pasta do Casa GPT.');
   if (!status.loggedIn) throw new Error('ChatGPT: entre com sua conta em Configurações → Provedores → ChatGPT.');
@@ -249,13 +253,15 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'casagpt-img-'));
   const images = writeImages(messages, tmp);
+  const conn = codexConnectorArgs(connectors);
+  const serverNames = Object.fromEntries(connectors.map(c => [String(c.id).toLowerCase().replace(/[^a-z0-9_]/g, '_'), c.name]));
   const args = [
     'exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
     '--sandbox', 'read-only', '-c', 'approval_policy="never"',
     ...(normalizeEffort(reasoningEffort) ? ['-c', `model_reasoning_effort="${normalizeEffort(reasoningEffort)}"`] : []),
     // Busca na internet da própria OpenAI (nada roda neste computador); desligada quando não pedida.
     '-c', `web_search="${web && !oss ? 'live' : 'disabled'}"`,
-    ...disabledFeatures(web && !oss).flatMap(f => ['--disable', f]),
+    ...disabledFeatures(Boolean(web || agent || connectors.length) && !oss).flatMap(f => ['--disable', f]),
     ...(oss ? ['--oss', '--local-provider', oss] : []),
     ...(agent ? [
       '-c', `mcp_servers.casa.command=${toml(process.execPath)}`,
@@ -264,6 +270,7 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
       '-c', 'mcp_servers.casa.startup_timeout_sec=30',
       '-c', 'mcp_servers.casa.tool_timeout_sec=900'
     ] : []),
+    ...conn.args,
     ...(model ? ['-m', model] : []),
     ...images.flatMap(file => ['-i', file]),
     '-C', workDir, '-'
@@ -272,12 +279,12 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
   const script = codexScript();
   const isJs = script.endsWith('.js');
   const child = spawn(isJs ? process.execPath : script, isJs ? [script, ...args] : args, {
-    cwd: workDir, env: codexEnv(), stdio: ['pipe', 'pipe', 'pipe']
+    cwd: workDir, env: { ...codexEnv(), ...conn.env }, stdio: ['pipe', 'pipe', 'pipe']
   });
   const onAbort = () => child.kill('SIGTERM');
   signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => child.kill('SIGTERM'), agent ? TIMEOUT_MS * 4 : TIMEOUT_MS);
-  child.stdin.end(buildPrompt(messages, { agent: Boolean(agent), web }));
+  child.stdin.end(buildPrompt(messages, { agent: Boolean(agent), web, connectors }));
   onEvent({ type: 'model', model });
 
   let buffer = '';
@@ -303,7 +310,7 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
       if (event.type === 'item.completed') steps.push(step);
       return;
     }
-    if (agent && item.type === 'mcp_tool_call' && (event.type === 'item.started' || event.type === 'item.completed')) {
+    if ((agent || connectors.length) && item.type === 'mcp_tool_call' && (event.type === 'item.started' || event.type === 'item.completed')) {
       const content = item.result?.content || [];
       const text = content.map(c => c.text || '').join('\n');
       const structured = item.result?.structured_content || item.result?.structuredContent || {};
@@ -311,7 +318,7 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
       const step = {
         id: item.id, name: item.tool, args: displayArgs(item.tool, item.arguments || {}),
         status: event.type === 'item.started' ? 'running' : failed ? 'error' : 'done',
-        summary: structured.summary || (failed ? `${item.tool}: ${(item.error?.message || text).replace(/^ERRO:\s*/, '').slice(0, 200)}` : item.tool),
+        summary: structured.summary || (failed ? `${item.tool}: ${(item.error?.message || text).replace(/^ERRO:\s*/, '').slice(0, 200)}` : (serverNames[item.server] ? `${serverNames[item.server]}: ${item.tool}` : item.tool)),
         ...(item.tool === 'run_command' && event.type === 'item.completed' ? { stdout: text.slice(-4000) } : {}),
         ...(failed ? { error: item.error?.message || text.replace(/^ERRO:\s*/, '') } : {})
       };

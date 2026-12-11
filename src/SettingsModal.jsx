@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api } from './api.js';
 import UsersPanel from './UsersPanel.jsx';
+import ConnectorsPanel from './ConnectorsPanel.jsx';
 
 // Login da conta do ChatGPT (assinatura) pelo Codex oficial da OpenAI: código de dispositivo ou navegador deste computador.
 function ChatGPTAccount() {
@@ -230,7 +231,7 @@ function RemoteAccess({ notify }) {
   );
 }
 
-export default function SettingsModal({ onClose, onSaved, status, notify, models, user }) {
+export default function SettingsModal({ onClose, onSaved, status, notify, models, user, onConnectorsChanged }) {
   const [tab, setTab] = useState('providers');
   const [settings, setSettings] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -279,6 +280,8 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
         historyLimit: settings.historyLimit,
         agentCommands: settings.agentCommands !== false,
         agentNetwork: settings.agentNetwork !== false,
+        imageProviderId: settings.imageProviderId || '',
+        imageModel: settings.imageModel || '',
         defaultModel: settings.defaultModel,
         allowedOrigins: String(settings.allowedOriginsText ?? (settings.allowedOrigins || []).join('\n')),
         providers: settings.providers.map(p => ({ ...p, apiKey: p.apiKey === '__keep__' ? '__keep__' : String(p.apiKey || '').trim() }))
@@ -312,10 +315,11 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
           <button className={tab === 'providers' ? 'active' : ''} onClick={() => setTab('providers')}><KeyRound size={14} /> Provedores</button>
           <button className={tab === 'general' ? 'active' : ''} onClick={() => setTab('general')}><SlidersHorizontal size={14} /> Geral</button>
           <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}><Users size={14} /> Usuários</button>
+          <button className={tab === 'connectors' ? 'active' : ''} onClick={() => setTab('connectors')}><Plug size={14} /> Conectores</button>
           <button className={tab === 'about' ? 'active' : ''} onClick={() => setTab('about')}><Info size={14} /> Sobre</button>
         </div>
         <div className="settings-body">
-          {tab === 'users' ? <UsersPanel me={user} notify={notify} /> : !settings ? <div className="settings-loading"><LoaderCircle size={18} className="spin" /> Carregando…</div> : tab === 'providers' ? (
+          {tab === 'users' ? <UsersPanel me={user} notify={notify} /> : tab === 'connectors' ? <ConnectorsPanel notify={notify} onChanged={onConnectorsChanged} /> : !settings ? <div className="settings-loading"><LoaderCircle size={18} className="spin" /> Carregando…</div> : tab === 'providers' ? (
             <>
               <div className={`apis-file-banner ${settings.apisFileFound ? 'ok' : 'err'}`}>
                 {settings.apisFileFound ? <Check size={14} /> : <AlertCircle size={14} />}
@@ -346,6 +350,18 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
                 <div className="agent-settings-head"><strong>Modo Agente</strong><small>A IA trabalha numa pasta exclusiva de cada conversa (fica em <code>~/.casagpt/workspaces</code>). Liberado para administradores e para quem tiver <code>"agente": true</code> no users.json.</small></div>
                 <label className="check-line"><input type="checkbox" checked={settings.agentCommands !== false} onChange={e => patch({ agentCommands: e.target.checked })} /><span><strong>Executar comandos e programas</strong><small>Python, Node, npm, git… dentro de um sandbox do macOS: só escreve na pasta da conversa, não lê suas outras pastas, não abre apps e não acessa serviços locais.</small></span></label>
                 <label className="check-line"><input type="checkbox" checked={settings.agentNetwork !== false} onChange={e => patch({ agentNetwork: e.target.checked })} /><span><strong>Acesso à internet</strong><small>Permite instalar pacotes (pip, npm) e baixar arquivos. Endereços da sua rede local continuam bloqueados.</small></span></label>
+              </div>
+              <div className="agent-settings">
+                <div className="agent-settings-head"><strong>Geração de imagens</strong><small>Para o comando <code>/imagem descrição</code>. Precisa de um provedor com chave de API que aceite <code>/images/generations</code> (formato OpenAI), como OpenAI (<code>gpt-image-1</code>), Together (<code>black-forest-labs/FLUX.1-schnell</code>) ou Google (<code>imagen-3.0-generate-002</code>). O ChatGPT pela conta não serve para isso.</small></div>
+                <div className="field-row">
+                  <label className="field"><span>Provedor</span>
+                    <select value={settings.imageProviderId || ''} onChange={e => patch({ imageProviderId: e.target.value })}>
+                      <option value="">— desligado —</option>
+                      {settings.providers.filter(p => p.type !== 'chatgpt').map(p => <option key={p.id} value={p.id}>{p.name}{p.keySource || p.noKey ? '' : ' (sem chave)'}</option>)}
+                    </select>
+                  </label>
+                  <label className="field"><span>Modelo de imagem</span><input value={settings.imageModel || ''} onChange={e => patch({ imageModel: e.target.value })} placeholder="gpt-image-1" /></label>
+                </div>
               </div>
               <label className="field"><span>Arquivo de chaves (apis.json)</span><input value={settings.apisFile} onChange={e => patch({ apisFile: e.target.value })} /><small>Caminho completo do JSON com suas chaves. Os provedores leem a chave por referência, ex.: <code>openrouter.api_key</code>. As chaves nunca são enviadas ao navegador.</small></label>
               <label className="field"><span>Modelo padrão para novas conversas</span>
@@ -379,7 +395,7 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
             </div>
           )}
         </div>
-        {tab !== 'users' && <div className="settings-footer">
+        {tab !== 'users' && tab !== 'connectors' && <div className="settings-footer">
           <span className="muted">{dirty ? 'Alterações não salvas' : 'Tudo salvo'}</span>
           <button className="secondary-button" onClick={close}>Fechar</button>
           <button className="primary-button" onClick={save} disabled={saving || !dirty}>{saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} Salvar</button>

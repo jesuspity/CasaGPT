@@ -1,5 +1,20 @@
 # Histórico de versões
 
+## 4.2.0 — conectores, pesquisa profunda e imagens
+
+- **Pesquisa profunda** (botão na caixa de mensagem): planeja consultas, pesquisa na internet, lê várias páginas, aprofunda lacunas e entrega um relatório em artefato com citações [1], [2] e lista de fontes. Funciona com qualquer modelo.
+- **Conectores (MCP)**, só para administradores e só com o ChatGPT: Configurações → Conectores (modelo Notion, comando local ou endereço https). Segredos ficam em `data/connectors.json` (acesso restrito), nunca voltam ao navegador e vão ao Codex por variável de ambiente. Botão "Conectores" liga o uso por mensagem; o modelo é instruído a pedir confirmação antes de alterar dados.
+- **Geração de imagens** com `/imagem descrição`, por qualquer provedor compatível com `/images/generations` (Configurações → Geral). Sem chave configurada, o app explica o que falta.
+- **Corrigido: o Modo Agente não conseguia criar arquivos** ("ferramentas do servidor MCP não disponíveis"). O Codex precisa do "code_mode_host" para chamar ferramentas MCP; ele estava desligado fora da busca na internet.
+- Testes novos (conectores com um servidor MCP de teste, pesquisa profunda, imagens): 56 no total.
+
+## 4.1.0 — skills e assistentes
+
+- **Skills** no formato `SKILL.md` (importe `.md` ou `.zip`) e comandos `/nome-da-skill` na caixa de mensagem, com menu ao digitar `/`.
+- **Assistentes personalizados**: instruções, skills, cor e modelo preferido; conversas ficam ligadas ao assistente.
+- **Modelos prontos**: engenharia elétrica, relatório técnico, resumo de livro, revisor de texto, e-mail profissional, ata de reunião, explicação passo a passo.
+- Biblioteca em ⌘K → "Assistentes e skills" e atalho na barra lateral.
+
 ## 4.0.0 — artefatos
 
 - **Painel de artefatos**: páginas HTML, documentos, código, gráficos, diagramas e figuras abrem ao lado da conversa, com Visualizar/Código, Copiar, Baixar e Tela cheia.

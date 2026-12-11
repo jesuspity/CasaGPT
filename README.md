@@ -241,6 +241,16 @@ Quando você pede algo grande e autônomo (uma página ou aplicativo HTML, um re
 - **Execução isolada**: a página roda num quadro sem acesso ao Casa GPT, ao seu login, às conversas nem à rede local, e sem poder enviar dados (`connect-src 'none'`); só carrega scripts embutidos ou de CDNs conhecidas. Mesmo assim, só use "Baixar" e abra fora do programa o que você confiar.
 - A publicação por link ficou de fora de propósito: publicar é tornar algo público, então só entra se você pedir.
 
+## Skills e assistentes (v4.1)
+
+Em **⌘K → Assistentes e skills** (ou no atalho da barra lateral) você cria **skills** (instruções reutilizáveis, formato `SKILL.md`; importe `.md` ou `.zip`) e **assistentes** (instruções + skills + cor + modelo preferido). Digite `/` na caixa de mensagem para chamar uma skill. Há modelos prontos (engenharia elétrica, relatórios, resumo de livros…).
+
+## Pesquisa profunda, conectores e imagens (v4.2)
+
+- **Pesquisa profunda**: botão na caixa de mensagem. Pesquisa e lê várias fontes e entrega um relatório com citações. Leva alguns minutos.
+- **Conectores (MCP)**: Configurações → Conectores (só administradores; só com o ChatGPT). Cadastre Notion ou outro servidor MCP e ligue o botão "Conectores" na mensagem. Dê ao serviço só as permissões necessárias.
+- **Imagens**: `/imagem descrição`. Escolha o provedor (com chave de API) e o modelo em Configurações → Geral.
+
 ## Banco de dados e cópias de segurança
 
 Desde a v3.8 as conversas, projetos e memória ficam num banco **SQLite** (`data/casagpt.db`), embutido no Node (sem instalar nada). Na primeira abertura as conversas antigas são importadas e a pasta antiga fica em `data/chats-v3.7-backup/`. Uma cópia do banco é feita por dia em `data/backups/` (as 7 mais recentes). Para restaurar, pare o programa e troque `casagpt.db` por uma das cópias.

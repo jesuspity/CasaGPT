@@ -20,6 +20,7 @@ const fake = http.createServer((req, res) => {
   req.on('data', c => { body += c; });
   req.on('end', () => {
     res.setHeader('Content-Type', 'application/json');
+    if (req.url.endsWith('/images/generations')) return res.end(JSON.stringify({ data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' }] }));
     if (req.url.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'fake-1' }, { id: 'fake-2' }] }));
     calls += 1;
     const payload = JSON.parse(body || '{}');
@@ -33,7 +34,7 @@ await new Promise(r => fake.listen(0, '127.0.0.1', r));
 const fakePort = fake.address().port;
 
 fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
-  apisFile: path.join(dir, 'nao-existe.json'), chatgptAdded: true, systemPrompt: 'Base.',
+  apisFile: path.join(dir, 'nao-existe.json'), chatgptAdded: true, systemPrompt: 'Base.', imageProviderId: 'fake', imageModel: 'img-1',
   providers: [{ id: 'fake', name: 'Fake', baseURL: `http://127.0.0.1:${fakePort}/v1`, apiKey: 'k', enabled: true }]
 }));
 fs.writeFileSync(process.env.CASA_USERS_FILE, JSON.stringify({ usuarios: [
@@ -141,6 +142,50 @@ test('artefatos: edição do usuário é guardada, chega ao modelo e vai junto n
   const copy = await ana('POST', `/chats/${chat.id}/branch`, { messageId: (await ana('GET', `/chats/${chat.id}`)).body.chat.messages[1].id });
   assert.equal((await ana('GET', `/chats/${copy.body.chat.id}`)).body.chat.artifactEdits.pagina.length, 1);
   assert.equal((await bia('PATCH', `/chats/${chat.id}`, { artifactEdits: {} })).status, 404);
+});
+
+test('skills e assistentes: /comando e instruções do assistente chegam ao modelo', async () => {
+  const sk = (await ana('POST', '/skills', { name: 'formal', description: 'tom formal', body: 'ESCREVA-EM-TOM-FORMAL' })).body.skill;
+  const as = (await ana('POST', '/assistants', { name: 'Perito', instructions: 'AJA-COMO-PERITO', skillIds: [sk.id] })).body.assistant;
+  assert.equal((await bia('GET', '/library')).body.skills.length, 0);
+  const { body: { chat } } = await ana('POST', '/chats', { assistantId: as.id });
+  assert.equal((await ana('POST', '/chats', { assistantId: 'nao-existe' })).status, 400);
+  const first = await send(tokens.ana, chat.id, { text: 'olá', model: 'fake::fake-1' });
+  assert.match(first.text, /AJA-COMO-PERITO/); assert.match(first.text, /ESCREVA-EM-TOM-FORMAL/);
+  const plain = (await ana('POST', '/chats', {})).body.chat;
+  const none = await send(tokens.ana, plain.id, { text: 'olá', model: 'fake::fake-1' });
+  assert.doesNotMatch(none.text, /AJA-COMO-PERITO/); assert.doesNotMatch(none.text, /ESCREVA-EM-TOM-FORMAL/);
+  const cmd = await send(tokens.ana, plain.id, { text: '/formal escreva um aviso', model: 'fake::fake-1' });
+  assert.match(cmd.text, /ESCREVA-EM-TOM-FORMAL/); assert.match(cmd.text, /\/formal escreva um aviso/);
+  const after = await send(tokens.ana, plain.id, { text: 'e agora?', model: 'fake::fake-1' });
+  assert.doesNotMatch(after.text, /ESCREVA-EM-TOM-FORMAL/);
+  assert.equal((await bia('PUT', `/skills/${sk.id}`, { name: 'x', body: 'y' })).status, 404);
+  assert.equal((await ana('DELETE', `/assistants/${as.id}`)).status, 200);
+  assert.equal((await ana('GET', `/chats/${chat.id}`)).body.chat.assistantId, '');
+});
+
+test('/imagem gera a imagem, guarda na conversa e serve só ao dono', async () => {
+  assert.equal((await ana('GET', '/images/config')).body.ready, true);
+  const { body: { chat } } = await ana('POST', '/chats', {});
+  const made = await send(tokens.ana, chat.id, { text: '/imagem um gato de botas', model: 'fake::fake-1' });
+  const match = /!\[um gato de botas\]\(__imagens__\/([\w.-]+)\)/.exec(made.text);
+  assert.ok(match, made.text);
+  assert.match(made.text, /img-1/);
+  const file = await fetch(`${API}/chats/${chat.id}/files/${match[1]}`, { headers: { Authorization: `Bearer ${tokens.ana}` } });
+  assert.equal(file.status, 200);
+  assert.equal((await file.arrayBuffer()).byteLength > 20, true);
+  assert.equal((await fetch(`${API}/chats/${chat.id}/files/${match[1]}`, { headers: { Authorization: `Bearer ${tokens.bia}` } })).status, 404);
+  const empty = await send(tokens.ana, chat.id, { text: '/imagem', model: 'fake::fake-1' });
+  assert.match(empty.text, /Escreva o que você quer ver/);
+});
+
+test('conectores: só administradores configuram e segredos não vazam', async () => {
+  assert.equal((await ana('GET', '/connectors')).status, 403);
+  assert.equal((await ana('POST', '/connectors', { name: 'x', type: 'stdio', command: 'a' })).status, 403);
+  const made = await admin('POST', '/connectors', { name: 'Eco', type: 'stdio', command: process.execPath, args: ['x.js'], env: { TOKEN_X: 'segredo-123' }, enabled: true });
+  assert.equal(made.status, 200);
+  assert.ok(!JSON.stringify((await admin('GET', '/connectors')).body).includes('segredo-123'));
+  assert.equal((await admin('DELETE', `/connectors/${made.body.connector.id}`)).status, 200);
 });
 
 test('só administradores gerenciam usuários; o admin cria e a pessoa entra', async () => {

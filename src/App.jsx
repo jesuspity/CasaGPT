@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Check, Download, FileText, FolderOpen, Menu, Paperclip, Pencil, Plus, Settings2, Sparkles, Zap, Code2, Bot, Command, PanelRight
+  Check, Download, FileText, FolderOpen, Menu, Paperclip, Pencil, Plus, Settings2, Sparkles, Zap, Code2, Bot, Command, PanelRight, Wand2
 } from 'lucide-react';
 import { ToolSteps, WorkspacePanel } from './AgentUI.jsx';
 import MarkdownMessage from './MarkdownMessage.jsx';
@@ -17,6 +17,7 @@ import Palette from './Palette.jsx';
 import ProjectModal from './ProjectModal.jsx';
 import PersonalizeModal from './PersonalizeModal.jsx';
 import AccountModal from './AccountModal.jsx';
+import LibraryModal from './LibraryModal.jsx';
 import ArtifactPanel from './ArtifactPanel.jsx';
 import { ArtifactContext } from './ArtifactContext.js';
 import { extractArtifacts, scanArtifacts } from './artifacts.js';
@@ -58,6 +59,11 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [researchOn, setResearchOn] = useState(false);
+  const [connectorsOn, setConnectorsOn] = useState(() => storage('casa-gpt-connectors', '0') === '1');
+  const [connectorCount, setConnectorCount] = useState(0);
+  const [libraryOpen, setLibraryOpen] = useState(null); // aba inicial ou null
+  const [library, setLibrary] = useState({ skills: [], assistants: [] });
   const [projectModal, setProjectModal] = useState(null);
   const [tagsFor, setTagsFor] = useState(null);
   const [moveFor, setMoveFor] = useState(null);
@@ -151,6 +157,10 @@ export default function App() {
     }
   }, [notify, view, query]);
 
+  const refreshLibrary = useCallback(async () => {
+    try { const data = await api('/library'); setLibrary({ skills: data.skills || [], assistants: data.assistants || [] }); } catch { /* ignora */ }
+    try { const data = await api('/connectors'); setConnectorCount(data.connectors.filter(c => c.enabled).length); } catch { setConnectorCount(0); }
+  }, []);
   const refreshProjects = useCallback(async () => {
     try { setProjects((await api('/projects')).projects || []); } catch { /* ignora */ }
   }, []);
@@ -170,13 +180,13 @@ export default function App() {
       setUser(me);
       setNeedLogin(false);
       setOffline(null);
-      if (await refreshStatus()) { refreshProjects(); }
+      if (await refreshStatus()) { refreshProjects(); refreshLibrary(); }
     } catch (error) {
       setStatus(s => ({ ...s, loading: false }));
       if (error instanceof AuthError) { setUser(null); setNeedLogin(true); setOffline(null); }
       else setOffline(error.message);
     }
-  }, [refreshStatus, refreshProjects]);
+  }, [refreshStatus, refreshProjects, refreshLibrary]);
   useEffect(() => { connect(); }, [connect]);
 
   function resetView() {
@@ -251,10 +261,24 @@ export default function App() {
     });
   }
 
+  function toggleResearch() {
+    setResearchOn(on => { if (!on) notify('Pesquisa profunda ligada para a próxima mensagem (leva alguns minutos).'); return !on; });
+  }
+  function toggleConnectors() {
+    setConnectorsOn(on => { store('casa-gpt-connectors', on ? '0' : '1'); notify(on ? 'Conectores desligados.' : 'Conectores ligados (funcionam com o ChatGPT).'); return !on; });
+  }
+
+  function startAssistantChat(assistant) {
+    newChat();
+    setActiveMeta(m => ({ ...(m || { title: '', projectId: '' }), assistantId: assistant.id }));
+    if (assistant.model && modelInfo(assistant.model)) setSelectedModel(assistant.model);
+    notify(`Assistente: ${assistant.name}`);
+  }
+
   function newChat() {
     if (sending) { notify('Aguarde a resposta atual terminar (ou interrompa).'); return; }
     setActiveId(null);
-    setActiveMeta({ title: '', projectId: view.projectId || '' });
+    setActiveMeta({ title: '', projectId: view.projectId || '', assistantId: '' });
     setMessages([]);
     setDraft('');
     setAttachments([]);
@@ -274,7 +298,7 @@ export default function App() {
     try {
       const { chat } = await api(`/chats/${id}`);
       setActiveId(id);
-      setActiveMeta({ title: chat.title, projectId: chat.projectId || '' });
+      setActiveMeta({ title: chat.title, projectId: chat.projectId || '', assistantId: chat.assistantId || '' });
       setMessages(chat.messages || []);
       setArtifactEdits(chat.artifactEdits || {});
       setArtifactId(null);
@@ -334,6 +358,8 @@ export default function App() {
             if (window.innerWidth > 1100) setWorkspaceOpen(true);
           } else if (event.type === 'model') {
             setStreaming(s => s && ({ ...s, servedBy: event.model }));
+          } else if (event.type === 'connectors' && event.unsupported) {
+            notify('Os conectores só funcionam com o ChatGPT (pela conta). Respondi sem eles.');
           } else if (event.type === 'web' && event.unsupported) {
             notify('Este modelo não aceita ferramentas, então respondeu sem internet. Para pesquisar, use o ChatGPT, Groq · GPT OSS ou Gemini.');
           } else if (event.type === 'effort') {
@@ -375,10 +401,10 @@ export default function App() {
     let chatId = activeId;
     if (!chatId) {
       try {
-        const { chat } = await api('/chats', { method: 'POST', json: { title: 'Nova conversa', projectId: activeMeta?.projectId || '' } });
+        const { chat } = await api('/chats', { method: 'POST', json: { title: 'Nova conversa', projectId: activeMeta?.projectId || '', assistantId: activeMeta?.assistantId || '' } });
         chatId = chat.id;
         setActiveId(chatId);
-        setActiveMeta({ title: chat.title, projectId: chat.projectId || '' });
+        setActiveMeta({ title: chat.title, projectId: chat.projectId || '', assistantId: chat.assistantId || '' });
       } catch (error) { notify(error.message); return; }
     }
     const form = new FormData();
@@ -387,6 +413,9 @@ export default function App() {
     form.append('mode', mode);
     if (currentEffort) form.append('effort', currentEffort);
     if (webOn) form.append('web', '1');
+    if (researchOn && mode !== 'agent') form.append('research', '1');
+    if (connectorsOn && connectorCount) form.append('connectors', '1');
+    if (researchOn) setResearchOn(false);
     attachments.forEach(file => form.append('files', file));
     setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: attachments.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
     setDraft('');
@@ -453,7 +482,7 @@ export default function App() {
   async function patchChat(id, body) {
     try {
       const { chat } = await api(`/chats/${id}`, { method: 'PATCH', json: body });
-      if (id === activeId) setActiveMeta({ title: chat.title, projectId: chat.projectId || '' });
+      if (id === activeId) setActiveMeta(m => ({ ...m, title: chat.title, projectId: chat.projectId || '' }));
       await Promise.all([refreshChats(), refreshProjects()]);
     } catch (error) { notify(error.message); }
   }
@@ -501,6 +530,7 @@ export default function App() {
   const isEmpty = !activeId && messages.length === 0;
   const lastAssistantIndex = messages.map(m => m.role).lastIndexOf('assistant');
   const enabledProviders = status.providers.filter(p => p.ok);
+  const activeAssistant = activeMeta?.assistantId ? library.assistants.find(a => a.id === activeMeta.assistantId) : null;
   const activeProject = activeMeta?.projectId ? projects.find(p => p.id === activeMeta.projectId) : null;
 
   if (offline) return <ConnectScreen error={offline} checking={status.loading} onRetry={connect} />;
@@ -515,6 +545,8 @@ export default function App() {
     { label: webOn ? 'Desligar a internet' : 'Ligar a internet', keywords: 'pesquisar web', run: toggleWeb },
     { label: theme === 'dark' ? 'Tema claro' : 'Tema escuro', keywords: 'aparencia cor', run: () => setTheme(t => (t === 'dark' ? 'light' : 'dark')) },
     { label: view.mode === 'archived' ? 'Mostrar conversas ativas' : 'Mostrar conversas arquivadas', keywords: 'arquivo', run: () => { setView(v => ({ ...v, mode: v.mode === 'archived' ? 'all' : 'archived' })); setSidebarOpen(true); } },
+    { label: 'Assistentes e skills', keywords: 'biblioteca skill comando assistente modelos', run: () => setLibraryOpen('assistants') },
+    ...library.assistants.slice(0, 10).map(a => ({ label: `Conversar com ${a.name}`, keywords: 'assistente novo chat', run: () => startAssistantChat(a) })),
     { label: 'Personalização e memória', keywords: 'instrucoes lembrar sobre mim', run: () => setPersonalizeOpen(true) },
     { label: 'Minha conta (trocar senha)', keywords: 'senha', run: () => setAccountOpen(true) },
     ...(user.admin ? [{ label: 'Configurações', shortcut: `${MOD} ,`, keywords: 'provedores usuarios chaves', run: openSettings }] : []),
@@ -532,7 +564,7 @@ export default function App() {
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} status={status} enabledProviders={enabledProviders}
         chats={chats} tags={tags} projects={projects} view={view} onView={setView} query={query} onQuery={setQuery} activeId={activeId}
         onNewChat={newChat} onOpenChat={openChat} onChatAction={chatAction} onNewProject={newProject} onEditProject={setProjectModal}
-        onOpenSettings={openSettings} onOpenPersonalize={() => setPersonalizeOpen(true)} onOpenAccount={() => setAccountOpen(true)} onSignOut={signOut} />
+        onOpenSettings={openSettings} onOpenPersonalize={() => setPersonalizeOpen(true)} onOpenAccount={() => setAccountOpen(true)} onSignOut={signOut} onOpenLibrary={() => setLibraryOpen('assistants')} library={library} />
 
       {sidebarOpen && <button className="sidebar-scrim" onClick={() => setSidebarOpen(false)} aria-label="Fechar menu" />}
 
@@ -545,6 +577,7 @@ export default function App() {
               onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />
           </div>
           <div className="topbar-title">
+            {activeAssistant && <button className="project-chip assistant-chip" onClick={() => setLibraryOpen('assistants')} title="Assistente desta conversa"><Wand2 size={12} />{activeAssistant.name}</button>}
             {activeProject && <button className="project-chip" onClick={() => setProjectModal(activeProject)} title="Instruções e arquivos do projeto"><span className={`project-dot ${activeProject.color || ''}`} />{activeProject.name}</button>}
             <span className="topbar-title-text">{activeMeta?.title || (activeId ? 'Conversa' : '')}</span>
           </div>
@@ -566,11 +599,16 @@ export default function App() {
           {isEmpty ? (
             <div className="welcome-content">
               <div className="welcome-orb"><Sparkles size={27} /></div>
-              <div className="eyebrow">{activeProject ? `PROJETO · ${activeProject.name.toUpperCase()}` : 'SEU ASSISTENTE PESSOAL'}</div>
+              <div className="eyebrow">{activeAssistant ? `ASSISTENTE · ${activeAssistant.name.toUpperCase()}` : activeProject ? `PROJETO · ${activeProject.name.toUpperCase()}` : 'SEU ASSISTENTE PESSOAL'}</div>
               <h1>O que vamos <span>explorar</span> hoje?</h1>
               <p>{activeProject
                 ? (activeProject.description || 'Esta conversa segue as instruções e usa os arquivos de referência do projeto.')
                 : 'Converse com modelos do FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros. Envie documentos e mantenha tudo salvo no seu computador.'}</p>
+              {library.assistants.length > 0 && !activeMeta?.assistantId && (
+                <div className="assistant-row"><span>Começar com um assistente:</span>
+                  {library.assistants.slice(0, 6).map(a => <button key={a.id} onClick={() => startAssistantChat(a)}><span className={`project-dot ${a.color}`} />{a.name}</button>)}
+                </div>
+              )}
               <div className="suggestion-grid">
                 <button onClick={() => setDraft('Explique este assunto de forma didática, com exemplos práticos: ')}><span className="suggestion-icon violet"><Zap size={17} /></span><span><strong>Aprender algo novo</strong><small>Explicações e exemplos didáticos</small></span></button>
                 <button onClick={() => setDraft('Analise este documento e apresente os principais pontos, riscos e conclusões.')}><span className="suggestion-icon blue"><FileText size={17} /></span><span><strong>Analisar documentos</strong><small>PDF, Word, Excel, LibreOffice e imagens</small></span></button>
@@ -610,7 +648,9 @@ export default function App() {
           mode={mode} onMode={next => { setMode(next); if (next === 'agent' && activeId && window.innerWidth > 1100) setWorkspaceOpen(true); }}
           user={user} sending={sending} status={status} selectedModel={selectedModel} onSelectModel={setSelectedModel} favorites={favorites}
           onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={openSettings}
-          currentModel={currentModel} currentEffort={currentEffort} onEffort={chooseEffort} webOn={webOn} onToggleWeb={toggleWeb}
+          currentModel={currentModel} currentEffort={currentEffort} onEffort={chooseEffort} webOn={webOn} onToggleWeb={toggleWeb} researchOn={researchOn} onToggleResearch={toggleResearch}
+          connectorsAvailable={user.admin && connectorCount > 0} connectorsOn={connectorsOn} onToggleConnectors={toggleConnectors}
+          skills={[{ id: 'builtin-imagem', name: 'imagem', description: 'Gera uma imagem (configure o provedor em Configurações → Geral)' }, ...library.skills]}
           dictationInterim={dictationInterim} setDictationInterim={setDictationInterim} voiceRef={voiceRef} notify={notify}
           onSend={sendMessage} onStop={stop} textareaRef={textareaRef} />
       </main>
@@ -622,10 +662,13 @@ export default function App() {
       {workspaceOpen && activeId && user.agent && (
         <WorkspacePanel chatId={activeId} version={filesVersion} busy={sending && mode === 'agent'} notify={notify} onClose={() => setWorkspaceOpen(false)} />
       )}
-      {settingsOpen && <SettingsModal status={status} models={status.models} user={user} notify={notify} onClose={() => setSettingsOpen(false)} onSaved={() => refreshStatus(true)} />}
+      {settingsOpen && <SettingsModal status={status} models={status.models} user={user} notify={notify} onConnectorsChanged={refreshLibrary} onClose={() => setSettingsOpen(false)} onSaved={() => refreshStatus(true)} />}
       {paletteOpen && (
         <Palette actions={paletteActions} projects={projects} models={status.models} chats={chats} onOpenChat={openChat}
           onOpenProject={openProject} onUseModel={m => { setSelectedModel(m.key); notify(`Modelo: ${m.name}`); }} onClose={() => setPaletteOpen(false)} />
+      )}
+      {libraryOpen && (
+        <LibraryModal models={status.models} notify={notify} initialTab={libraryOpen} onClose={() => setLibraryOpen(null)} onChanged={refreshLibrary} onUseAssistant={startAssistantChat} />
       )}
       {personalizeOpen && <PersonalizeModal notify={notify} onClose={() => setPersonalizeOpen(false)} />}
       {accountOpen && <AccountModal user={user} notify={notify} onClose={() => setAccountOpen(false)} />}

@@ -338,6 +338,8 @@ export function resolveImageSrc(src, chatId) {
   const value = String(src || '').trim();
   if (/^https?:\/\//i.test(value)) return value;
   if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);/i.test(value)) return value;
+  const generated = /^__imagens__\/([\w.-]+)$/.exec(value);
+  if (generated && chatId) return fileUrl(`/chats/${chatId}/files/${generated[1]}`);
   if (!value || /^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//')) return null;
   if (!chatId) return null;
   // Caminho relativo: arquivo da pasta de trabalho da conversa (modo Agente).
