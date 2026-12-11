@@ -1,5 +1,16 @@
 # Histórico de versões
 
+## 4.3.0 — voz, uso e custo, agendamentos, projetos em pastas
+
+- **Projetos como pastas**: na barra lateral cada projeto abre e fecha como uma pasta, com as conversas dele logo abaixo (como no ChatGPT e no Claude), botão + para começar uma conversa dentro do projeto e "Ver todas" quando passam de 8. A pasta do projeto da conversa aberta abre sozinha.
+- **Respostas faladas** (botão Falar) e **Conversa por voz** contínua: você fala, uma pausa envia, a resposta é lida em voz alta (voz do navegador, nada sai do computador) e o microfone volta sozinho. Código, links e fórmulas não são lidos.
+- **Uso e custo** (Configurações → Uso, para todos): respostas e tokens por modelo e por dia; o administrador informa o preço por milhão de tokens para ver o custo estimado. O ChatGPT pela conta aparece como assinatura.
+- **Tarefas agendadas** (Configurações → Agendamentos, para todos): diárias, em dias da semana ou a cada N minutos; o resultado vai para uma conversa nova com a etiqueta "agendada". Só conversa (sem Modo Agente e sem conectores). Botão "Rodar agora".
+- **Seletor de modelos com filtros**: por onde roda (Local ou Remoto), por nível de inteligência (Máxima, Equilibrada, Rápida; estimado pelo nome do modelo) e por provedor. Cada modelo mostra o nível e, se for o caso, "local". Os filtros ficam salvos.
+- Conectores: modelos "Google Drive" e "Google Docs" (experimentais; exigem token OAuth do Google, que dura cerca de 1 hora).
+- Usuários comuns agora abrem Configurações só para Uso e Agendamentos.
+- Testes: 62 no total.
+
 ## 4.2.0 — conectores, pesquisa profunda e imagens
 
 - **Pesquisa profunda** (botão na caixa de mensagem): planeja consultas, pesquisa na internet, lê várias páginas, aprofunda lacunas e entrega um relatório em artefato com citações [1], [2] e lista de fontes. Funciona com qualquer modelo.

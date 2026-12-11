@@ -98,14 +98,22 @@ export function clearModelCache() {
   modelCache.clear();
 }
 
+/** Servidor local: roda neste computador ou na rede de casa (endereço local/privado). O ChatGPT pela conta é remoto. */
+export function isLocalProvider(provider) {
+  if (!provider || provider.type === 'chatgpt') return false;
+  let host = '';
+  try { host = new URL(provider.baseURL).hostname.toLowerCase(); } catch { return false; }
+  return host === 'localhost' || host.endsWith('.local') || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host === '::1' || host === '[::1]';
+}
+
 export async function listAllModels({ force = false } = {}) {
   const settings = getSettings();
   const enabled = settings.providers.filter(p => p.enabled);
   const results = await Promise.all(enabled.map(async provider => ({ provider, result: await listProviderModels(provider, { force }) })));
   return {
-    models: results.flatMap(r => r.result.models),
+    models: results.flatMap(r => r.result.models.map(m => ({ ...m, local: isLocalProvider(r.provider) }))),
     providers: results.map(({ provider, result }) => ({
-      id: provider.id, name: provider.name, ok: result.ok, error: result.error || null, count: result.models.length, ms: result.ms
+      id: provider.id, name: provider.name, local: isLocalProvider(provider), ok: result.ok, error: result.error || null, count: result.models.length, ms: result.ms
     }))
   };
 }

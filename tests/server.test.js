@@ -179,6 +179,40 @@ test('/imagem gera a imagem, guarda na conversa e serve só ao dono', async () =
   assert.match(empty.text, /Escreva o que você quer ver/);
 });
 
+test('uso e custo: soma os tokens das respostas e aplica os preços do administrador', async () => {
+  const { body: { chat } } = await ana('POST', '/chats', {});
+  await send(tokens.ana, chat.id, { text: 'olá uso', model: 'fake::fake-1' });
+  const report = (await ana('GET', '/usage?days=7')).body;
+  assert.ok(report.total.messages >= 1);
+  const row = report.models.find(m => m.model === 'fake-1');
+  assert.ok(row && row.input + row.output > 0);
+  assert.equal(row.cost, null);
+  assert.equal((await ana('PUT', '/usage/prices', { prices: { [row.key]: { in: 1, out: 2 } } })).status, 403);
+  assert.equal((await admin('PUT', '/usage/prices', { prices: { [row.key]: { in: 1, out: 2 } } })).status, 200);
+  const priced = (await ana('GET', '/usage?days=7')).body.models.find(m => m.model === 'fake-1');
+  assert.ok(priced.cost > 0);
+});
+
+test('tarefas agendadas: validação, execução manual e isolamento entre usuários', async () => {
+  assert.equal((await ana('POST', '/schedules', { name: '', prompt: 'x', model: 'fake::fake-1' })).status, 400);
+  assert.equal((await ana('POST', '/schedules', { name: 'x', prompt: 'x', model: 'fake::fake-1', kind: 'weekly', days: [] })).status, 400);
+  const made = await ana('POST', '/schedules', { name: 'Resumo diário', prompt: 'Diga olá agendado', model: 'fake::fake-1', kind: 'daily', time: '07:30' });
+  assert.equal(made.status, 200);
+  const task = made.body.schedule;
+  assert.ok(task.nextRunAt > Date.now());
+  assert.equal((await bia('GET', '/schedules')).body.schedules.length, 0);
+  assert.equal((await bia('POST', `/schedules/${task.id}/run`)).status, 404);
+  const run = await ana('POST', `/schedules/${task.id}/run`);
+  assert.equal(run.body.ok, true, JSON.stringify(run.body));
+  const chat = (await ana('GET', `/chats/${run.body.chatId}`)).body.chat;
+  assert.ok(chat.tags.includes('agendada'));
+  assert.match(chat.title, /Resumo diário/);
+  assert.equal(chat.messages.at(-1).role, 'assistant');
+  assert.equal((await ana('GET', '/schedules')).body.schedules[0].lastStatus, 'ok');
+  assert.equal((await ana('DELETE', `/schedules/${task.id}`)).status, 200);
+  assert.equal((await fetch(`${API}/schedules`, { headers: { 'x-casa-internal': 'errado', 'x-casa-user': 'ana' } })).status, 401);
+});
+
 test('conectores: só administradores configuram e segredos não vazam', async () => {
   assert.equal((await ana('GET', '/connectors')).status, 403);
   assert.equal((await ana('POST', '/connectors', { name: 'x', type: 'stdio', command: 'a' })).status, 403);

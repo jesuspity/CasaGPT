@@ -81,6 +81,7 @@ function defaultSettings() {
     remoteAccess: false,
     agentCommands: true,
     agentNetwork: true,
+    modelPrices: {},
     imageProviderId: '',
     imageModel: '',
     chatgptAdded: true,

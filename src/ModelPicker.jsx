@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, ChevronDown, RefreshCw, Search, Star } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, Cloud, HardDrive, RefreshCw, Search, Star } from 'lucide-react';
+import { TIERS, tierOf } from './modelTiers.js';
+
+const load = () => { try { return JSON.parse(localStorage.getItem('casa-gpt-model-filters') || '{}'); } catch { return {}; } };
 
 export default function ModelPicker({ status, selected, onSelect, favorites, onToggleFavorite, onRefresh, onOpenSettings, variant = 'top' }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState(() => ({ where: 'all', tier: 'all', provider: 'all', ...load() }));
+  const setFilter = patch => setFilters(f => { const next = { ...f, ...patch }; try { localStorage.setItem('casa-gpt-model-filters', JSON.stringify(next)); } catch { /* sem armazenamento */ } return next; });
   const wrapRef = useRef(null);
   const inputRef = useRef(null);
   const models = status.models || [];
@@ -21,7 +26,10 @@ export default function ModelPicker({ status, selected, onSelect, favorites, onT
 
   const groups = useMemo(() => {
     const term = query.trim().toLowerCase();
-    const match = m => !term || m.name.toLowerCase().includes(term) || m.id.toLowerCase().includes(term) || m.providerName.toLowerCase().includes(term);
+    const match = m => (!term || m.name.toLowerCase().includes(term) || m.id.toLowerCase().includes(term) || m.providerName.toLowerCase().includes(term))
+      && (filters.where === 'all' || (filters.where === 'local') === Boolean(m.local))
+      && (filters.tier === 'all' || tierOf(m) === filters.tier)
+      && (filters.provider === 'all' || m.providerID === filters.provider);
     const favs = models.filter(m => favorites.includes(m.key) && match(m));
     const byProvider = new Map();
     for (const m of models) {
@@ -33,7 +41,11 @@ export default function ModelPicker({ status, selected, onSelect, favorites, onT
     if (favs.length) result.push({ id: '__fav', name: '★ Favoritos', items: favs });
     for (const [id, group] of byProvider) result.push({ id, ...group });
     return result;
-  }, [models, favorites, query]);
+  }, [models, favorites, query, filters]);
+  const providersList = useMemo(() => [...new Map(models.map(m => [m.providerID, m.providerName]))], [models]);
+  const hasLocal = models.some(m => m.local);
+  const filtered = filters.where !== 'all' || filters.tier !== 'all' || filters.provider !== 'all';
+  const shown = groups.reduce((n, g) => n + (g.id === '__fav' ? 0 : g.items.length), 0);
 
   const failing = (status.providers || []).filter(p => !p.ok);
 
@@ -62,6 +74,24 @@ export default function ModelPicker({ status, selected, onSelect, favorites, onT
             <input ref={inputRef} value={query} onChange={e => setQuery(e.target.value)} placeholder={`Buscar entre ${models.length} modelos`} />
             <button className="icon-button small" title="Atualizar lista de modelos" onClick={onRefresh}><RefreshCw size={13} className={status.loading ? 'spin' : ''} /></button>
           </div>
+          <div className="model-filters">
+            <div className="seg" role="group" aria-label="Onde roda">
+              {[['all', 'Todos'], ['local', 'Local'], ['remote', 'Remoto']].map(([id, label]) => (
+                <button key={id} className={filters.where === id ? 'on' : ''} onClick={() => setFilter({ where: id })} title={id === 'local' ? 'Servidores neste computador ou na sua rede (Ollama, FreeLLM API…)' : id === 'remote' ? 'Serviços na internet (ChatGPT, Groq, Gemini…)' : ''}>
+                  {id === 'local' ? <HardDrive size={11} /> : id === 'remote' ? <Cloud size={11} /> : null}{label}
+                </button>
+              ))}
+            </div>
+            <div className="seg" role="group" aria-label="Nível de inteligência" title="Nível estimado pelo nome do modelo">
+              <button className={filters.tier === 'all' ? 'on' : ''} onClick={() => setFilter({ tier: 'all' })}>Qualquer nível</button>
+              {TIERS.map(t => <button key={t.id} className={filters.tier === t.id ? 'on' : ''} onClick={() => setFilter({ tier: t.id })} title={t.hint}>{t.label}</button>)}
+            </div>
+            <select value={filters.provider} onChange={e => setFilter({ provider: e.target.value })} aria-label="Provedor">
+              <option value="all">Todos os provedores</option>
+              {providersList.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+            {filtered && <div className="filter-count">{shown} modelo(s) <button onClick={() => setFilter({ where: 'all', tier: 'all', provider: 'all' })}>limpar filtros</button></div>}
+          </div>
           <div className="model-menu-scroll">
             {groups.map(group => (
               <div key={group.id} className="model-group">
@@ -70,7 +100,7 @@ export default function ModelPicker({ status, selected, onSelect, favorites, onT
                   <div key={`${group.id}-${model.key}`} className={`model-option ${selected === model.key ? 'selected' : ''}`}>
                     <button className="model-option-main" onClick={() => { onSelect(model.key); setOpen(false); setQuery(''); }}>
                       <span>
-                        <strong>{model.name}</strong>
+                        <strong>{model.name}</strong> <em className={`tier-badge ${tierOf(model)}`}>{TIERS.find(t => t.id === tierOf(model)).label}</em>{model.local ? <em className="tier-badge local">local</em> : null}
                         <small>{group.id === '__fav' ? `${model.providerName} · ` : ''}{model.id}{model.context ? ` · ${Math.round(model.context / 1000)}k ctx` : ''}{model.free ? ' · grátis' : ''}</small>
                       </span>
                       {selected === model.key && <Check size={15} />}
@@ -82,7 +112,7 @@ export default function ModelPicker({ status, selected, onSelect, favorites, onT
                 ))}
               </div>
             ))}
-            {!groups.length && <div className="model-menu-empty">{models.length ? 'Nenhum modelo encontrado.' : 'Nenhum modelo disponível. Ative um provedor nas configurações.'}</div>}
+            {!groups.length && <div className="model-menu-empty">{models.length ? 'Nenhum modelo com esses filtros.' : 'Nenhum modelo disponível. Ative um provedor nas configurações.'}</div>}
           </div>
           {failing.length > 0 && (
             <div className="model-menu-errors">

@@ -251,6 +251,13 @@ Em **⌘K → Assistentes e skills** (ou no atalho da barra lateral) você cria 
 - **Conectores (MCP)**: Configurações → Conectores (só administradores; só com o ChatGPT). Cadastre Notion ou outro servidor MCP e ligue o botão "Conectores" na mensagem. Dê ao serviço só as permissões necessárias.
 - **Imagens**: `/imagem descrição`. Escolha o provedor (com chave de API) e o modelo em Configurações → Geral.
 
+## Voz, uso e agendamentos (v4.3)
+
+- **Falar** lê as respostas em voz alta; **Conversa por voz** fecha o ciclo (fale, pausa envia, resposta lida, microfone volta). Usa a voz do navegador.
+- **Configurações → Uso**: tokens e custo estimado por modelo (o administrador informa os preços).
+- **Configurações → Agendamentos**: tarefas que rodam sozinhas e guardam o resultado numa conversa com a etiqueta "agendada".
+- **Projetos** aparecem como pastas na barra lateral, com as conversas de cada um logo abaixo.
+
 ## Banco de dados e cópias de segurança
 
 Desde a v3.8 as conversas, projetos e memória ficam num banco **SQLite** (`data/casagpt.db`), embutido no Node (sem instalar nada). Na primeira abertura as conversas antigas são importadas e a pasta antiga fica em `data/chats-v3.7-backup/`. Uma cópia do banco é feita por dia em `data/backups/` (as 7 mais recentes). Para restaurar, pare o programa e troque `casagpt.db` por uma das cópias.

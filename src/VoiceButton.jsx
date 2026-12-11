@@ -40,7 +40,7 @@ function serverPreferred() {
   try { return localStorage.getItem('casa-gpt-dictation') === 'server'; } catch { return false; }
 }
 
-const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notify, disabled }, ref) {
+const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notify, disabled, onSilence, silenceMs = 2200 }, ref) {
   const [state, setState] = useState('idle'); // idle | listening | recording | transcribing
   const [serverAvailable, setServerAvailable] = useState(null);
   const recognitionRef = useRef(null);
@@ -48,6 +48,9 @@ const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notif
   const wantRef = useRef(false);
   const interimRef = useRef('');
   const timerRef = useRef(null);
+  const silenceRef = useRef(null);
+  const onSilenceRef = useRef(onSilence);
+  onSilenceRef.current = onSilence;
 
   useEffect(() => {
     let alive = true;
@@ -61,6 +64,7 @@ const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notif
   function stopAll(flush = true) {
     wantRef.current = false;
     clearTimeout(timerRef.current);
+    clearTimeout(silenceRef.current);
     const pending = interimRef.current.trim();
     setInterim('');
     if (recognitionRef.current) {
@@ -77,7 +81,7 @@ const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notif
   }
 
   // O App chama ao enviar: para o ditado e devolve o trecho ainda não confirmado.
-  useImperativeHandle(ref, () => ({ stopAndFlush: () => stopAll(true), active: () => state !== 'idle' }));
+  useImperativeHandle(ref, () => ({ stopAndFlush: () => stopAll(true), active: () => state !== 'idle', start: () => { if (state === 'idle' && Recognition && !serverPreferred()) startRecognition(); } }));
 
   useEffect(() => { if (disabled && state === 'listening') stopAll(false); }, [disabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -129,6 +133,9 @@ const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notif
     rec.maxAlternatives = 1;
     let failed = false;
     rec.onresult = event => {
+      // Conversa por voz: depois de uma pausa na fala, envia sozinho.
+      clearTimeout(silenceRef.current);
+      if (onSilenceRef.current) silenceRef.current = setTimeout(() => onSilenceRef.current?.(), silenceMs);
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];

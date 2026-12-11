@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Copy, Globe, AlertCircle, Check, ChevronDown, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle,
-  Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X, LogIn, Users
+  BarChart3, CalendarClock, Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X, LogIn, Users
 } from 'lucide-react';
 import { api } from './api.js';
 import UsersPanel from './UsersPanel.jsx';
 import ConnectorsPanel from './ConnectorsPanel.jsx';
+import UsagePanel from './UsagePanel.jsx';
+import SchedulesPanel from './SchedulesPanel.jsx';
 
 // Login da conta do ChatGPT (assinatura) pelo Codex oficial da OpenAI: código de dispositivo ou navegador deste computador.
 function ChatGPTAccount() {
@@ -231,14 +233,15 @@ function RemoteAccess({ notify }) {
   );
 }
 
-export default function SettingsModal({ onClose, onSaved, status, notify, models, user, onConnectorsChanged }) {
-  const [tab, setTab] = useState('providers');
+export default function SettingsModal({ onClose, onSaved, status, notify, models, user, onConnectorsChanged, onOpenChat }) {
+  const [tab, setTab] = useState(user.admin ? 'providers' : 'usage');
   const [settings, setSettings] = useState(null);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState('');
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
+    if (!user.admin) return;
     api('/settings').then(setSettings).catch(error => notify(error.message));
   }, [notify]);
 
@@ -312,14 +315,16 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
           <button className="icon-button" onClick={close} aria-label="Fechar"><X size={18} /></button>
         </div>
         <div className="settings-tabs">
-          <button className={tab === 'providers' ? 'active' : ''} onClick={() => setTab('providers')}><KeyRound size={14} /> Provedores</button>
-          <button className={tab === 'general' ? 'active' : ''} onClick={() => setTab('general')}><SlidersHorizontal size={14} /> Geral</button>
-          <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}><Users size={14} /> Usuários</button>
-          <button className={tab === 'connectors' ? 'active' : ''} onClick={() => setTab('connectors')}><Plug size={14} /> Conectores</button>
-          <button className={tab === 'about' ? 'active' : ''} onClick={() => setTab('about')}><Info size={14} /> Sobre</button>
+          {user.admin && <button className={tab === 'providers' ? 'active' : ''} onClick={() => setTab('providers')}><KeyRound size={14} /> Provedores</button>}
+          {user.admin && <button className={tab === 'general' ? 'active' : ''} onClick={() => setTab('general')}><SlidersHorizontal size={14} /> Geral</button>}
+          {user.admin && <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}><Users size={14} /> Usuários</button>}
+          <button className={tab === 'usage' ? 'active' : ''} onClick={() => setTab('usage')}><BarChart3 size={14} /> Uso</button>
+          <button className={tab === 'schedules' ? 'active' : ''} onClick={() => setTab('schedules')}><CalendarClock size={14} /> Agendamentos</button>
+          {user.admin && <button className={tab === 'connectors' ? 'active' : ''} onClick={() => setTab('connectors')}><Plug size={14} /> Conectores</button>}
+          {user.admin && <button className={tab === 'about' ? 'active' : ''} onClick={() => setTab('about')}><Info size={14} /> Sobre</button>}
         </div>
         <div className="settings-body">
-          {tab === 'users' ? <UsersPanel me={user} notify={notify} /> : tab === 'connectors' ? <ConnectorsPanel notify={notify} onChanged={onConnectorsChanged} /> : !settings ? <div className="settings-loading"><LoaderCircle size={18} className="spin" /> Carregando…</div> : tab === 'providers' ? (
+          {tab === 'users' ? <UsersPanel me={user} notify={notify} /> : tab === 'usage' ? <UsagePanel user={user} notify={notify} /> : tab === 'schedules' ? <SchedulesPanel models={models} notify={notify} onOpenChat={onOpenChat} /> : tab === 'connectors' ? <ConnectorsPanel notify={notify} onChanged={onConnectorsChanged} /> : !settings ? <div className="settings-loading"><LoaderCircle size={18} className="spin" /> Carregando…</div> : tab === 'providers' ? (
             <>
               <div className={`apis-file-banner ${settings.apisFileFound ? 'ok' : 'err'}`}>
                 {settings.apisFileFound ? <Check size={14} /> : <AlertCircle size={14} />}
@@ -395,7 +400,7 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
             </div>
           )}
         </div>
-        {tab !== 'users' && tab !== 'connectors' && <div className="settings-footer">
+        {!['users', 'connectors', 'usage', 'schedules'].includes(tab) && <div className="settings-footer">
           <span className="muted">{dirty ? 'Alterações não salvas' : 'Tudo salvo'}</span>
           <button className="secondary-button" onClick={close}>Fechar</button>
           <button className="primary-button" onClick={save} disabled={saving || !dirty}>{saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} Salvar</button>

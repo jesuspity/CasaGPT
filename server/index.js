@@ -2,6 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { ROOT, UPLOADS_DIR, listChats, listTags, getChat, saveChat, createChat, deleteChat, newId, uploadPath, saveUpload } from './lib/storage.js';
 import { getSettings, saveSettings, publicSettings, resolveKey } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
@@ -11,6 +12,8 @@ import { FORMAT_PROMPT } from './lib/formatPrompt.js';
 import { sanitizeEdits, userEditNotes } from '../src/artifacts.js';
 import { runResearch } from './lib/research.js';
 import { generateImage, imageConfig } from './lib/images.js';
+import { usageReport } from './lib/usage.js';
+import { INTERNAL_SECRET, listSchedules, createSchedule, updateSchedule, deleteSchedule, runNow, startScheduler } from './lib/schedules.js';
 import { listConnectors, createConnector, updateConnector, deleteConnector, testConnector, enabledConnectors, CONNECTOR_PRESETS } from './lib/connectors.js';
 import { listSkills, createSkill, updateSkill, deleteSkill, importSkills, listAssistants, getAssistant, createAssistant, updateAssistant, deleteAssistant, listTemplates, installTemplate, buildSkillContext } from './lib/skills.js';
 import { processUploads, toProviderMessage, MAX_FILES, MAX_FILE_SIZE } from './lib/attachments.js';
@@ -21,7 +24,7 @@ import { sandboxAvailable } from './lib/sandbox.js';
 import { AGENT_PROMPT } from './lib/agentTools.js';
 import { runAgent } from './lib/agent.js';
 import { streamChatGPT } from './lib/chatgpt.js';
-import { login, logout, authenticate, tokenFrom, loadUsers, USERS_FILE, listUsersAdmin, createUser, updateUser, deleteUser, changeOwnPassword, startSession } from './lib/auth.js';
+import { login, logout, authenticate, tokenFrom, loadUsers, USERS_FILE, listUsersAdmin, createUser, updateUser, deleteUser, changeOwnPassword, startSession, publicUser } from './lib/auth.js';
 import { listProjects, getProject, createProject, updateProject, deleteProject, addProjectFiles, removeProjectFile, getPrefs, setPrefs, listMemories, addMemory, updateMemory, deleteMemory, buildUserContext } from './lib/projects.js';
 import { startTunnel, stopTunnel, tunnelState } from './lib/tunnel.js';
 
@@ -98,6 +101,12 @@ app.post('/api/auth/login', (req, res) => {
 
 // Daqui em diante, toda rota /api exige um usuário autenticado.
 app.use('/api', (req, res, next) => {
+  // O agendador chama a própria API pelo endereço local, com um segredo que só existe neste processo.
+  const internal = req.headers['x-casa-internal'];
+  if (internal && internal.length === INTERNAL_SECRET.length && crypto.timingSafeEqual(Buffer.from(String(internal)), Buffer.from(INTERNAL_SECRET)) && req.socket.remoteAddress?.endsWith('127.0.0.1')) {
+    const found = loadUsers().find(u => u.username === req.headers['x-casa-user']);
+    if (found) { req.user = publicUser(found); return next(); }
+  }
   const user = authenticate(tokenFrom(req));
   if (!user) return res.status(401).json({ error: 'Faça login para continuar.', auth: true });
   req.user = user;
@@ -145,6 +154,26 @@ app.delete('/api/memory/:id', userRoute(req => ({ ok: deleteMemory(req.user.user
 app.put('/api/prefs', userRoute(req => ({ prefs: setPrefs(req.user.username, req.body || {}) })));
 
 app.get('/api/images/config', userRoute(() => { const c = imageConfig(); return { ready: c.ready, reason: c.reason || '', provider: c.provider?.name || '', model: c.model || '' }; }));
+
+// ---------- Uso e custo ----------
+app.get('/api/usage', userRoute(req => usageReport(req.user, { days: req.query.days, all: req.query.all === '1' })));
+app.put('/api/usage/prices', requireAdmin, userRoute(req => {
+  const prices = {};
+  for (const [key, value] of Object.entries(req.body?.prices || {})) {
+    const input = Number(value?.in), output = Number(value?.out);
+    if (/^[^:]*::.+/.test(key) && (input > 0 || output > 0) && input >= 0 && output >= 0 && input < 1e5 && output < 1e5) prices[key] = { in: input || 0, out: output || 0 };
+  }
+  saveSettings({ modelPrices: prices });
+  return { ok: true };
+}));
+
+// ---------- Tarefas agendadas ----------
+const scheduleRoute = fn => async (req, res) => { try { res.json(await fn(req)); } catch (error) { res.status(error.status || 500).json({ error: error.message }); } };
+app.get('/api/schedules', scheduleRoute(req => ({ schedules: listSchedules(req.user.username) })));
+app.post('/api/schedules', scheduleRoute(req => ({ schedule: createSchedule(req.user.username, req.body || {}) })));
+app.put('/api/schedules/:id', scheduleRoute(req => { const s = updateSchedule(req.user.username, req.params.id, req.body || {}); if (!s) throw Object.assign(new Error('Tarefa não encontrada.'), { status: 404 }); return { schedule: s }; }));
+app.delete('/api/schedules/:id', scheduleRoute(req => { if (!deleteSchedule(req.user.username, req.params.id)) throw Object.assign(new Error('Tarefa não encontrada.'), { status: 404 }); return { ok: true }; }));
+app.post('/api/schedules/:id/run', scheduleRoute(async req => { const r = await runNow(req.user.username, req.params.id, PORT); if (!r) throw Object.assign(new Error('Tarefa não encontrada.'), { status: 404 }); return r; }));
 
 // ---------- Conectores MCP (só administradores) ----------
 app.get('/api/connectors', requireAdmin, userRoute(() => ({ connectors: listConnectors(), presets: CONNECTOR_PRESETS })));
@@ -778,6 +807,7 @@ if (fs.existsSync(DIST)) {
 }
 
 app.listen(PORT, HOST, () => {
+  startScheduler(PORT);
   console.log(`\nCasa GPT ${VERSION} rodando em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   if ((getSettings().remoteAccess && process.env.CASA_TUNNEL !== '0') || process.env.CASA_TUNNEL === '1') {
     console.log('Acesso de qualquer lugar: iniciando túnel Cloudflare…');

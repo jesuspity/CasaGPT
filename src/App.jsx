@@ -7,6 +7,7 @@ import MarkdownMessage from './MarkdownMessage.jsx';
 import ModelPicker from './ModelPicker.jsx';
 import { effortLabel } from './EffortPicker.jsx';
 import { joinDictation } from './VoiceButton.jsx';
+import { speak, stopSpeaking } from './speech.js';
 import SettingsModal from './SettingsModal.jsx';
 import ConnectScreen from './ConnectScreen.jsx';
 import LoginScreen from './LoginScreen.jsx';
@@ -60,6 +61,13 @@ export default function App() {
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [researchOn, setResearchOn] = useState(false);
+  const [speakOn, setSpeakOn] = useState(() => storage('casa-gpt-speak', '0') === '1');
+  const [voiceChat, setVoiceChat] = useState(false);
+  const voiceChatRef = useRef(false);
+  const speakOnRef = useRef(speakOn);
+  const sendRef = useRef(null);
+  voiceChatRef.current = voiceChat;
+  speakOnRef.current = speakOn;
   const [connectorsOn, setConnectorsOn] = useState(() => storage('casa-gpt-connectors', '0') === '1');
   const [connectorCount, setConnectorCount] = useState(0);
   const [libraryOpen, setLibraryOpen] = useState(null); // aba inicial ou null
@@ -213,8 +221,7 @@ export default function App() {
   }
 
   function openSettings() {
-    if (user?.admin) setSettingsOpen(true);
-    else notify('Apenas administradores podem alterar as configurações.');
+    setSettingsOpen(true);
   }
 
   // Atalhos: ⌘/Ctrl+K paleta de comandos, ⌘/Ctrl+Shift+O nova conversa, ⌘/Ctrl+, configurações.
@@ -261,6 +268,22 @@ export default function App() {
     });
   }
 
+  function toggleSpeak() {
+    setSpeakOn(on => { store('casa-gpt-speak', on ? '0' : '1'); if (on) stopSpeaking(); else notify('Respostas faladas ligadas (voz do navegador).'); return !on; });
+  }
+  function toggleVoiceChat() {
+    if (voiceChatRef.current) {
+      setVoiceChat(false);
+      stopSpeaking();
+      voiceRef.current?.stopAndFlush?.();
+      notify('Conversa por voz desligada.');
+    } else {
+      setVoiceChat(true);
+      notify('Conversa por voz ligada: fale e faça uma pausa para enviar. Desligue o botão para parar.');
+      voiceRef.current?.start?.();
+    }
+  }
+
   function toggleResearch() {
     setResearchOn(on => { if (!on) notify('Pesquisa profunda ligada para a próxima mensagem (leva alguns minutos).'); return !on; });
   }
@@ -275,10 +298,10 @@ export default function App() {
     notify(`Assistente: ${assistant.name}`);
   }
 
-  function newChat() {
+  function newChat(forProject) {
     if (sending) { notify('Aguarde a resposta atual terminar (ou interrompa).'); return; }
     setActiveId(null);
-    setActiveMeta({ title: '', projectId: view.projectId || '', assistantId: '' });
+    setActiveMeta({ title: '', projectId: typeof forProject === 'string' ? forProject : '', assistantId: '' });
     setMessages([]);
     setDraft('');
     setAttachments([]);
@@ -387,12 +410,18 @@ export default function App() {
     }
     abortRef.current = null;
     setStreaming(null);
+    if ((speakOnRef.current || voiceChatRef.current) && finalMessage?.text && !finalMessage.error) {
+      speak(finalMessage.text, { onEnd: ok => { if (ok && voiceChatRef.current) voiceRef.current?.start?.(); } });
+    } else if (voiceChatRef.current) voiceRef.current?.start?.();
     setFilesVersion(v => v + 1);
     refreshChats();
     refreshProjects();
   }
 
+  sendRef.current = (...a) => sendMessage(...a);
+
   async function sendMessage(textOverride) {
+    stopSpeaking();
     // Se o ditado estiver ligado, para e inclui o trecho que ainda estava sendo reconhecido.
     const spoken = textOverride === undefined ? voiceRef.current?.stopAndFlush?.() || '' : '';
     const text = (textOverride ?? joinDictation(draft, spoken)).trim();
@@ -513,7 +542,7 @@ export default function App() {
   }
 
   function openProject(project) {
-    setView({ mode: 'all', projectId: project.id, tag: '' });
+    newChat(project.id);
     setSidebarOpen(true);
   }
 
@@ -549,7 +578,7 @@ export default function App() {
     ...library.assistants.slice(0, 10).map(a => ({ label: `Conversar com ${a.name}`, keywords: 'assistente novo chat', run: () => startAssistantChat(a) })),
     { label: 'Personalização e memória', keywords: 'instrucoes lembrar sobre mim', run: () => setPersonalizeOpen(true) },
     { label: 'Minha conta (trocar senha)', keywords: 'senha', run: () => setAccountOpen(true) },
-    ...(user.admin ? [{ label: 'Configurações', shortcut: `${MOD} ,`, keywords: 'provedores usuarios chaves', run: openSettings }] : []),
+    { label: user.admin ? 'Configurações' : 'Uso e agendamentos', shortcut: `${MOD} ,`, keywords: 'provedores usuarios chaves uso custo tokens agendar tarefas', run: openSettings },
     { label: 'Sair', keywords: 'logout', run: signOut }
   ];
 
@@ -563,7 +592,7 @@ export default function App() {
         open={sidebarOpen} onClose={() => setSidebarOpen(false)} version={status.version} user={user} theme={theme}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} status={status} enabledProviders={enabledProviders}
         chats={chats} tags={tags} projects={projects} view={view} onView={setView} query={query} onQuery={setQuery} activeId={activeId}
-        onNewChat={newChat} onOpenChat={openChat} onChatAction={chatAction} onNewProject={newProject} onEditProject={setProjectModal}
+        onNewChat={newChat} onNewProjectChat={id => { newChat(id); setSidebarOpen?.(false); }} onOpenChat={openChat} onChatAction={chatAction} onNewProject={newProject} onEditProject={setProjectModal}
         onOpenSettings={openSettings} onOpenPersonalize={() => setPersonalizeOpen(true)} onOpenAccount={() => setAccountOpen(true)} onSignOut={signOut} onOpenLibrary={() => setLibraryOpen('assistants')} library={library} />
 
       {sidebarOpen && <button className="sidebar-scrim" onClick={() => setSidebarOpen(false)} aria-label="Fechar menu" />}
@@ -591,7 +620,7 @@ export default function App() {
             )}
             {activeId && <DownloadMenu compact chatId={activeId} texts={messages.filter(m => m.role === 'assistant').map(m => m.text || '')} />}
             <button className="icon-button" onClick={newChat} title={`Nova conversa (${MOD} ⇧ O)`}><Plus size={18} /></button>
-            {user.admin && <button className="icon-button" onClick={() => openSettings()} title={`Configurações (${MOD} ,)`}><Settings2 size={17} /></button>}
+            <button className="icon-button" onClick={() => openSettings()} title={`${user.admin ? 'Configurações' : 'Uso e agendamentos'} (${MOD} ,)`}><Settings2 size={17} /></button>
           </div>
         </header>
 
@@ -648,7 +677,7 @@ export default function App() {
           mode={mode} onMode={next => { setMode(next); if (next === 'agent' && activeId && window.innerWidth > 1100) setWorkspaceOpen(true); }}
           user={user} sending={sending} status={status} selectedModel={selectedModel} onSelectModel={setSelectedModel} favorites={favorites}
           onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={openSettings}
-          currentModel={currentModel} currentEffort={currentEffort} onEffort={chooseEffort} webOn={webOn} onToggleWeb={toggleWeb} researchOn={researchOn} onToggleResearch={toggleResearch}
+          currentModel={currentModel} currentEffort={currentEffort} onEffort={chooseEffort} webOn={webOn} onToggleWeb={toggleWeb} speakOn={speakOn} onToggleSpeak={toggleSpeak} voiceChat={voiceChat} onToggleVoiceChat={toggleVoiceChat} onVoiceSend={() => sendRef.current?.()} researchOn={researchOn} onToggleResearch={toggleResearch}
           connectorsAvailable={user.admin && connectorCount > 0} connectorsOn={connectorsOn} onToggleConnectors={toggleConnectors}
           skills={[{ id: 'builtin-imagem', name: 'imagem', description: 'Gera uma imagem (configure o provedor em Configurações → Geral)' }, ...library.skills]}
           dictationInterim={dictationInterim} setDictationInterim={setDictationInterim} voiceRef={voiceRef} notify={notify}
@@ -662,7 +691,7 @@ export default function App() {
       {workspaceOpen && activeId && user.agent && (
         <WorkspacePanel chatId={activeId} version={filesVersion} busy={sending && mode === 'agent'} notify={notify} onClose={() => setWorkspaceOpen(false)} />
       )}
-      {settingsOpen && <SettingsModal status={status} models={status.models} user={user} notify={notify} onConnectorsChanged={refreshLibrary} onClose={() => setSettingsOpen(false)} onSaved={() => refreshStatus(true)} />}
+      {settingsOpen && <SettingsModal status={status} models={status.models} user={user} notify={notify} onConnectorsChanged={refreshLibrary} onOpenChat={id => { setSettingsOpen(false); openChat(id); }} onClose={() => setSettingsOpen(false)} onSaved={() => refreshStatus(true)} />}
       {paletteOpen && (
         <Palette actions={paletteActions} projects={projects} models={status.models} chats={chats} onOpenChat={openChat}
           onOpenProject={openProject} onUseModel={m => { setSelectedModel(m.key); notify(`Modelo: ${m.name}`); }} onClose={() => setPaletteOpen(false)} />

@@ -15,6 +15,14 @@ export const CONNECTOR_PRESETS = [
     id: 'notion', name: 'Notion', type: 'stdio', command: 'npx', args: ['-y', '@notionhq/notion-mcp-server'], envNames: ['NOTION_TOKEN'],
     help: 'Crie uma integração em notion.so/profile/integrations, copie o segredo ("ntn_…") para NOTION_TOKEN e, no Notion, compartilhe com a integração as páginas que ela pode ver (••• → Conexões). Precisa do Node (npx) e de internet na primeira vez.'
   },
+  {
+    id: 'gdrive', name: 'Google Drive (experimental)', type: 'http', url: 'https://drivemcp.googleapis.com/mcp/v1', envNames: [],
+    help: 'Servidor oficial do Google (developers.google.com/workspace/drive/api/guides/configure-mcp-server). Ele usa OAuth 2.0: crie um projeto e um cliente OAuth no Google Cloud, obtenha um token de acesso (dura cerca de 1 hora) e cole em "Token de acesso". Ainda não há renovação automática do token neste programa.'
+  },
+  {
+    id: 'gdocs', name: 'Google Docs (experimental)', type: 'http', url: 'https://docsmcp.googleapis.com/mcp/v1', envNames: [],
+    help: 'Servidor oficial do Google (developers.google.com/workspace/docs/api/guides/configure-mcp-server). Mesmo esquema do Drive: OAuth 2.0 e token de acesso que dura cerca de 1 hora, colado em "Token de acesso". Lê e atualiza documentos.'
+  },
   { id: 'comando', name: 'Servidor MCP (comando)', type: 'stdio', command: '', args: [], envNames: [], help: 'Qualquer servidor MCP que rode por comando neste computador (stdio).' },
   { id: 'url', name: 'Servidor MCP (endereço)', type: 'http', url: '', envNames: [], help: 'Servidor MCP remoto por HTTPS (streamable HTTP) que aceite um token de acesso (Bearer).' }
 ];

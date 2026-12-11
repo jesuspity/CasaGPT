@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowUp, Bot, Code2, Globe, MessageSquare, Paperclip, Plug, Square, Telescope, X } from 'lucide-react';
+import { AudioLines, AlertCircle, ArrowUp, Bot, Code2, Globe, MessageSquare, Paperclip, Plug, Square, Telescope, Volume2, X } from 'lucide-react';
 import ModelPicker from './ModelPicker.jsx';
 import EffortPicker from './EffortPicker.jsx';
 import VoiceButton, { joinDictation } from './VoiceButton.jsx';
+import { speechSupported } from './speech.js';
 import { fileIcon } from './common.jsx';
 import { prettySize } from './api.js';
 
@@ -36,7 +37,7 @@ function ModeSwitch({ mode, onChange, allowAgent, disabled }) {
 export default function Composer({
   draft, setDraft, attachments, setAttachments, addFiles, dragging, mode, onMode, user, sending, status,
   selectedModel, onSelectModel, favorites, onToggleFavorite, onRefresh, onOpenSettings, currentModel, currentEffort, onEffort,
-  webOn, onToggleWeb, researchOn, onToggleResearch, connectorsAvailable, connectorsOn, onToggleConnectors, skills = [], dictationInterim, setDictationInterim, voiceRef, notify, onSend, onStop, textareaRef
+  webOn, onToggleWeb, researchOn, onToggleResearch, connectorsAvailable, connectorsOn, onToggleConnectors, skills = [], dictationInterim, setDictationInterim, voiceRef, voiceChat, onVoiceSend, speakOn, onToggleSpeak, speaking, onToggleVoiceChat, notify, onSend, onStop, textareaRef
 }) {
   const fileInputRef = useRef(null);
   // Menu de skills: aparece quando a mensagem é só "/" ou "/pedaço-do-nome".
@@ -119,6 +120,18 @@ export default function Composer({
                 <Telescope size={14} /><span>Pesquisa profunda</span>
               </button>
             )}
+            {speechSupported && (
+              <button className={`web-toggle ${speakOn ? 'on' : ''}`} aria-pressed={speakOn} onClick={onToggleSpeak}
+                title={speakOn ? 'Respostas faladas ligadas (voz do navegador). Clique para desligar.' : 'Ler as respostas em voz alta.'}>
+                <Volume2 size={14} /><span>Falar</span>
+              </button>
+            )}
+            {speechSupported && (
+              <button className={`web-toggle voice-chat ${voiceChat ? 'on' : ''}`} aria-pressed={voiceChat} onClick={onToggleVoiceChat}
+                title={voiceChat ? 'Conversa por voz ligada: fale, faça uma pausa para enviar; a resposta é lida e o microfone volta sozinho. Clique para desligar.' : 'Conversa por voz contínua: você fala, ele responde em voz alta e volta a ouvir.'}>
+                <AudioLines size={14} /><span>Conversa por voz</span>
+              </button>
+            )}
             {connectorsAvailable && (
               <button className={`web-toggle ${connectorsOn ? 'on' : ''}`} disabled={sending} aria-pressed={connectorsOn} onClick={onToggleConnectors}
                 title={connectorsOn ? 'Conectores ligados (só no ChatGPT): o modelo pode usar os serviços conectados, como o Notion. Clique para desligar.' : 'Ligar os conectores (Notion e outros serviços) para o ChatGPT usar nesta conversa.'}>
@@ -128,7 +141,7 @@ export default function Composer({
           </div>
           <div className="composer-actions">
             <span className="enter-hint">Enter envia · Shift + Enter quebra linha</span>
-            <VoiceButton ref={voiceRef} disabled={sending} notify={notify}
+            <VoiceButton ref={voiceRef} disabled={sending} notify={notify} onSilence={voiceChat ? onVoiceSend : undefined}
               onAppend={text => setDraft(current => joinDictation(current, text))} onInterim={setDictationInterim} />
             {sending
               ? <button className="send-button stop-button" onClick={onStop} title="Interromper resposta"><Square size={14} fill="currentColor" /></button>

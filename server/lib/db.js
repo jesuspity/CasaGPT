@@ -83,6 +83,11 @@ CREATE TABLE IF NOT EXISTS assistants (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS assistants_owner ON assistants(owner);
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  doc TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_prefs (
   owner TEXT PRIMARY KEY,
   about TEXT NOT NULL DEFAULT '',
