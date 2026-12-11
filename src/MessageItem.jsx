@@ -138,6 +138,12 @@ export default function MessageItem({
             )}
             {shown.stopped && <div className="message-note">Resposta interrompida.</div>}
             {shown.error && <div className="message-error"><AlertCircle size={14} /><span>{shown.error}</span></div>}
+            {shown.error && shown.errorHint && <div className="message-hint">{shown.errorHint}</div>}
+            {shown.error && isLastAssistant && !sending && !provisional && (() => {
+              const alt = models.find(m => m.key === shown.suggest);
+              return alt ? <button className="suggest-button" onClick={() => onRegenerate(alt.key)}><RotateCcw size={13} /> Tentar com {alt.name} ({alt.providerName}), que respondeu há pouco</button> : null;
+            })()}
+            {!shown.error && shown.adjusted && <div className="message-note" title="O Casa GPT encurtou a conversa para caber no limite deste modelo.">{shown.adjusted}</div>}
           </>
         )}
 

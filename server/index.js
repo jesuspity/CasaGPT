@@ -14,6 +14,8 @@ import { runResearch } from './lib/research.js';
 import { generateImage, imageConfig } from './lib/images.js';
 import { usageReport } from './lib/usage.js';
 import { healthMap, recordHealth, startTest, testJob } from './lib/health.js';
+import { withRecovery, errorHint, failureKind } from './lib/recovery.js';
+import { logError, readErrors, summarizeErrors, clearErrors, ERROR_LOG } from './lib/errorlog.js';
 import { synthesize, ttsConfig } from './lib/tts.js';
 import { INTERNAL_SECRET, listSchedules, createSchedule, updateSchedule, deleteSchedule, runNow, startScheduler } from './lib/schedules.js';
 import { listConnectors, createConnector, updateConnector, deleteConnector, testConnector, enabledConnectors, CONNECTOR_PRESETS } from './lib/connectors.js';
@@ -258,6 +260,7 @@ const CODE_MODE_PROMPT = `MODO PROGRAMADOR ATIVO. Atue como engenheiro de softwa
 
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(error => {
   console.error(error);
+  if (!error.status || error.status >= 500) logError({ kind: 'servidor', user: req.user?.username, message: error.message, stack: error.stack, route: `${req.method} ${req.route?.path || req.path}` });
   if (!res.headersSent) res.status(error.status || 500).json({ error: error.message || 'Erro interno.' });
   else {
     // Fluxo de eventos já aberto: avisa a interface em vez de encerrar mudo.
@@ -304,6 +307,28 @@ app.get('/api/status', wrap(async (req, res) => {
 }));
 
 // Teste de todos os modelos (exceto ChatGPT) em segundo plano; o resultado entra no registro de saúde.
+// Registro de erros: o administrador consulta, baixa e limpa; qualquer usuário logado envia erros da interface.
+app.get('/api/errors', requireAdmin, (req, res) => {
+  const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 300));
+  res.json({ ...readErrors({ limit, kind: String(req.query.kind || ''), q: String(req.query.q || '').slice(0, 100) }), summary: summarizeErrors(), file: path.relative(ROOT, ERROR_LOG).startsWith('..') ? ERROR_LOG : path.relative(ROOT, ERROR_LOG) });
+});
+app.get('/api/errors/download', requireAdmin, (_req, res) => {
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="casa-gpt-erros.jsonl"');
+  res.send(readErrors({ limit: 100000 }).errors.reverse().map(r => JSON.stringify(r)).join('\n'));
+});
+app.delete('/api/errors', requireAdmin, (_req, res) => { clearErrors(); res.json({ ok: true }); });
+const clientErrorBudget = new Map();
+app.post('/api/errors/client', (req, res) => {
+  const user = req.user?.username || '?';
+  const now = Date.now();
+  const recent = (clientErrorBudget.get(user) || []).filter(t => now - t < 60000);
+  if (recent.length >= 15) return res.status(429).json({ error: 'Muitos erros em pouco tempo.' });
+  clientErrorBudget.set(user, [...recent, now]);
+  const body = req.body || {};
+  logError({ kind: 'interface', user, message: body.message, stack: body.stack, page: body.page, agent: String(req.headers['user-agent'] || '') });
+  res.json({ ok: true });
+});
 app.post('/api/models/test', requireAdmin, wrap(async (_req, res) => { const { models } = await listAllModels({}); res.json(startTest(models)); }));
 app.get('/api/models/test', (_req, res) => res.json(testJob() || { running: false }));
 
@@ -758,6 +783,26 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
     }
     send(event);
   };
+  // Contexto do modelo (quando o provedor informa): usado para ajustar o tamanho da conversa.
+  let modelContext = 0;
+  try { modelContext = Number((await listProviderModels(provider)).models.find(m => m.id === modelID)?.context) || 0; } catch { /* sem listagem */ }
+  const liteSystem = [
+    settings.systemPrompt?.trim(),
+    'Responda em português do Brasil, de forma clara. Use Markdown simples.',
+    agentMode ? AGENT_PROMPT : ''
+  ].filter(Boolean).join('\n\n');
+  let produced = false;
+  const watched = event => {
+    if (['text', 'reasoning', 'tool'].includes(event.type)) produced = true;
+    onEvent(event);
+  };
+  const recover = (base, run) => withRecovery({
+    messages: base, context: modelContext, liteSystem, signal: controller.signal,
+    hasOutput: () => produced,
+    onStatus: status => { if (/conversa/i.test(status)) assistant.adjusted = status; send({ type: 'status', status }); },
+    attempt: async msgs => { const out = await run(msgs); send({ type: 'status', status: '' }); return out; }
+  });
+  let recoveryLog = [];
   try {
     const imageCommand = !regenerate && !agentMode && /^\/imagem(?:\s+([\s\S]*))?$/i.exec(text);
     if (imageCommand) {
@@ -780,34 +825,54 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
         }
       }
     } else if (research && !agentMode) {
-      await runResearch({ provider, model: modelID, messages, signal: controller.signal, onEvent, effort });
+      await recover(messages, msgs => runResearch({ provider, model: modelID, messages: msgs, signal: controller.signal, onEvent: watched, effort }));
     } else if (agentMode) {
       const ctx = { root, network: settings.agentNetwork !== false, allowCommands: settings.agentCommands !== false };
-      if (provider.type === 'chatgpt') await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, agent: ctx, reasoningEffort: effort, web, connectors });
-      else await runAgent({ provider, model: modelID, messages, ctx, signal: controller.signal, onEvent, effort, toolset: { files: true, web: webTools } });
+      if (provider.type === 'chatgpt') await recover(messages, msgs => streamChatGPT({ model: modelID, messages: msgs, signal: controller.signal, onEvent: watched, agent: ctx, reasoningEffort: effort, web, connectors }));
+      else await recover(messages, msgs => runAgent({ provider, model: modelID, messages: msgs, ctx, signal: controller.signal, onEvent: watched, effort, toolset: { files: true, web: webTools } }));
     } else if ((web || connectors.length) && provider.type === 'chatgpt') {
-      await streamChatGPT({ model: modelID, messages, signal: controller.signal, onEvent, reasoningEffort: effort, web, connectors });
+      await recover(messages, msgs => streamChatGPT({ model: modelID, messages: msgs, signal: controller.signal, onEvent: watched, reasoningEffort: effort, web, connectors }));
     } else if (web) {
       try {
-        await runAgent({
-          provider, model: modelID, messages, signal: controller.signal, onEvent, effort,
+        await recover(messages, msgs => runAgent({
+          provider, model: modelID, messages: msgs, signal: controller.signal, onEvent: watched, effort,
           ctx: { root: null, network: true, allowCommands: false }, toolset: { files: false, web: true }, maxSteps: 25
-        });
+        }));
       } catch (error) {
         // Modelo sem suporte a ferramentas: responde sem internet e avisa.
         if (!error.noTools || controller.signal.aborted) throw error;
         onEvent({ type: 'web', unsupported: true });
-        await streamChat({ provider, model: modelID, messages: buildMessages(false), signal: controller.signal, onEvent, effort });
+        await recover(buildMessages(false), msgs => streamChat({ provider, model: modelID, messages: msgs, signal: controller.signal, onEvent: watched, effort }));
       }
     } else {
-      await streamChat({ provider, model: modelID, messages, signal: controller.signal, onEvent, effort });
+      await recover(messages, msgs => streamChat({ provider, model: modelID, messages: msgs, signal: controller.signal, onEvent: watched, effort }));
     }
     if (!assistant.text && !assistant.reasoning && !assistant.steps?.length) assistant.error = 'O modelo não retornou conteúdo.';
   } catch (error) {
     if (controller.signal.aborted) assistant.stopped = true;
-    else assistant.error = error.message || 'Falha ao gerar a resposta.';
+    else {
+      assistant.error = error.message || 'Falha ao gerar a resposta.';
+      const hint = errorHint(assistant.error);
+      if (hint) assistant.errorHint = hint;
+      recoveryLog = error.recoveryLog || [];
+    }
   } finally {
     clearInterval(heartbeat);
+  }
+  if (assistant.error) {
+    // Sugere um modelo que respondeu bem recentemente (mesmo provedor primeiro).
+    try {
+      const health = healthMap();
+      const okKeys = Object.entries(health).filter(([k, h]) => h.status === 'ok' && k !== `${providerID}::${modelID}`).sort((a, b) => b[1].at - a[1].at).map(([k]) => k);
+      const sameProvider = okKeys.find(k => k.startsWith(`${providerID}::`));
+      const suggestion = sameProvider || okKeys.find(k => k.startsWith('chatgpt::')) || okKeys[0];
+      if (suggestion && suggestion !== `${providerID}::${modelID}`) assistant.suggest = suggestion;
+    } catch { /* sem sugestão */ }
+    logError({
+      kind: 'modelo', user: req.user.username, message: assistant.error, hint: assistant.errorHint, category: failureKind(assistant.error),
+      provider: provider.name, model: modelID, mode: research ? 'pesquisa' : agentMode ? 'agente' : web ? 'internet' : chat.mode || 'chat',
+      chatId: chat.id, adjust: assistant.adjusted, attempts: recoveryLog, promptChars: JSON.stringify(messages).length
+    });
   }
   if (!assistant.stopped && !/^\/imagem/i.test(text)) { try { recordHealth(`${providerID}::${modelID}`, assistant.error || ''); } catch { /* registro é só informativo */ } }
   assistant.steps?.forEach(step => { if (step.status === 'running') step.status = 'stopped'; });

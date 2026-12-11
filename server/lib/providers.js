@@ -162,6 +162,7 @@ export async function streamChat({ provider, model, messages, signal, onEvent, e
     const text = errorText ?? await response.text().catch(() => '');
     const error = new Error(`${provider.name}: ${extractError(text) || `HTTP ${response.status}`}`);
     error.status = response.status;
+    error.retryAfter = Number(response.headers.get('retry-after')) || 0;
     throw error;
   }
 
@@ -219,6 +220,7 @@ export async function streamChatWithTools({ provider, model, messages, tools, si
     const noTools = /tool|function/i.test(message) && /support|not available|unsupported|invalid/i.test(message);
     const error = new Error(noTools ? `${provider.name}: este modelo não aceita ferramentas (modo Agente). Escolha outro, por exemplo Groq · GPT OSS 120B ou Gemini. Detalhe: ${message}` : `${provider.name}: ${message}`);
     error.status = response.status;
+    error.retryAfter = Number(response.headers.get('retry-after')) || 0;
     error.noTools = noTools;
     throw error;
   }

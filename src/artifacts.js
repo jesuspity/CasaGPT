@@ -15,6 +15,8 @@ import { extensionFor } from './codefiles.js';
 export const ARTIFACT_TYPES = {
   html: { label: 'Página', ext: 'html', mime: 'text/html' },
   documento: { label: 'Documento', ext: 'md', mime: 'text/markdown' },
+  apresentacao: { label: 'Apresentação', ext: 'md', mime: 'text/markdown' },
+  planilha: { label: 'Planilha', ext: 'csv', mime: 'text/csv' },
   codigo: { label: 'Código', ext: 'txt', mime: 'text/plain' },
   svg: { label: 'Figura', ext: 'svg', mime: 'image/svg+xml' },
   mermaid: { label: 'Diagrama', ext: 'mmd', mime: 'text/plain' },
@@ -25,7 +27,9 @@ const TYPE_ALIASES = {
   pagina: 'html', página: 'html', web: 'html', site: 'html', app: 'html',
   doc: 'documento', markdown: 'documento', md: 'documento', texto: 'documento', relatorio: 'documento', relatório: 'documento',
   code: 'codigo', código: 'codigo', script: 'codigo', programa: 'codigo',
-  figura: 'svg', imagem: 'svg', diagrama: 'mermaid', chart: 'grafico', gráfico: 'grafico'
+  figura: 'svg', imagem: 'svg', diagrama: 'mermaid', chart: 'grafico', gráfico: 'grafico',
+  apresentação: 'apresentacao', slides: 'apresentacao', slide: 'apresentacao', presentation: 'apresentacao', deck: 'apresentacao', powerpoint: 'apresentacao', pptx: 'apresentacao',
+  tabela: 'planilha', spreadsheet: 'planilha', sheet: 'planilha', excel: 'planilha', xlsx: 'planilha', csv: 'planilha'
 };
 
 export const MAX_ARTIFACT_CHARS = 400000;
@@ -69,8 +73,9 @@ export function parseArtifactSource(source, { closed = true } = {}) {
   const type = normalizeType(header.tipo || header.type, content);
   const title = (header.titulo || header.title || '').slice(0, 120);
   const lang = (header.linguagem || header.language || header.lang || '').toLowerCase().slice(0, 30);
+  const theme = slugify(header.tema || header.theme || '', '').slice(0, 20);
   const id = slugify(header.id, '') || slugify(title, '') || type;
-  return { id, type, title: title || ARTIFACT_TYPES[type].label, lang, content: content.slice(0, MAX_ARTIFACT_CHARS), hasContent: bodyStart >= 0 };
+  return { id, type, title: title || ARTIFACT_TYPES[type].label, lang, theme, content: content.slice(0, MAX_ARTIFACT_CHARS), hasContent: bodyStart >= 0 };
 }
 
 /** Encontra os blocos de artefato de um texto (inclusive um que ainda está chegando). */
@@ -118,7 +123,7 @@ export function extractArtifacts(messages, edits = {}) {
       mine.filter(e => e.base === index + 1).forEach(e => versions.push({ ...last, ...version, content: e.content, by: 'usuario', at: e.at, messageId: '' }));
     });
     mine.filter(e => e.base < 1 || e.base > entry.ai.length).forEach(e => versions.push({ ...last, content: e.content, by: 'usuario', at: e.at, messageId: '' }));
-    result.push({ id: entry.id, type: last.type, title: last.title, lang: last.lang, aiCount: entry.ai.length, versions });
+    result.push({ id: entry.id, type: last.type, title: last.title, lang: last.lang, theme: last.theme, aiCount: entry.ai.length, versions });
   }
   return result;
 }

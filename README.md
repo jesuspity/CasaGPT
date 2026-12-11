@@ -241,6 +241,12 @@ Quando você pede algo grande e autônomo (uma página ou aplicativo HTML, um re
 - **Execução isolada**: a página roda num quadro sem acesso ao Casa GPT, ao seu login, às conversas nem à rede local, e sem poder enviar dados (`connect-src 'none'`); só carrega scripts embutidos ou de CDNs conhecidas. Mesmo assim, só use "Baixar" e abra fora do programa o que você confiar.
 - A publicação por link ficou de fora de propósito: publicar é tornar algo público, então só entra se você pedir.
 
+**Desde a v5.1:**
+- Tipos **apresentação** (slides) e **planilha** (com fórmulas), além de página, documento, código, gráfico, diagrama e figura.
+- **Temas de cores** para documentos, apresentações e planilhas (escolha no painel; os arquivos baixados saem iguais).
+- **Editar visualmente**: barra de formatação em documentos e slides, células na planilha e texto direto na página HTML. O botão Código/Markdown/CSV continua disponível.
+- **Baixar** em Word, PowerPoint, Excel, PDF, HTML, imagem (PNG), Markdown, CSV ou SVG, conforme o tipo.
+
 ## Skills e assistentes (v4.1)
 
 Em **⌘K → Assistentes e skills** (ou no atalho da barra lateral) você cria **skills** (instruções reutilizáveis, formato `SKILL.md`; importe `.md` ou `.zip`) e **assistentes** (instruções + skills + cor + modelo preferido). Digite `/` na caixa de mensagem para chamar uma skill. Há modelos prontos (engenharia elétrica, relatórios, resumo de livros…).
@@ -380,3 +386,8 @@ CasaGPT/
 
 - Cada conversa registra se o modelo respondeu. Modelos com falha permanente (removidos pelo provedor, sem saldo, que só funcionam por outra API ou com chave inválida) somem do seletor por 24 horas; os que bateram no limite de uso aparecem como **instável**; os que responderam ganham ✓.
 - No seletor: **Ocultar modelos com falha** (ligado por padrão) e, para o administrador, **Testar todos os modelos…**, que confere todos de uma vez (leva alguns minutos e usa um pouco da cota grátis dos provedores).
+
+## Erros: recuperação automática e registro (v5.1)
+
+- O Casa GPT ajusta a conversa ao tamanho de cada modelo e tenta de novo sozinho quando o provedor está ocupado ou com limite de uso. Quando não dá, explica o erro em português e oferece um botão para tentar com outro modelo que respondeu há pouco.
+- Todos os erros (modelos, servidor e interface) ficam em `data/logs/erros.jsonl` e em Configurações → **Erros** (administrador), com os modelos que mais falharam na semana.

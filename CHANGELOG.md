@@ -1,5 +1,23 @@
 # Histórico de versões
 
+## 5.1.0 — artefatos editáveis e formatados, recuperação de erros e registro de erros
+
+**Erros de modelos**
+- **Conversa ajustada ao tamanho do modelo**: antes de enviar, o Casa GPT estima o tamanho da conversa e, se passar do limite do modelo (ex.: Groq · Allam 2 7B, com 4.096 tokens), corta trechos antigos longos, descarta as mensagens mais antigas, usa instruções curtas e, por último, corta a mensagem gigante. Se o provedor ainda reclamar ("Please reduce the length…", "request too large…"), encurta mais e tenta de novo (até 2 vezes). A resposta mostra uma nota quando houve ajuste.
+- **Novas tentativas automáticas** em falhas passageiras (limite de uso, "temporarily rate-limited upstream", filtro de segurança fora do ar, "No worker", erro 5xx): espera alguns segundos e tenta de novo (até 2 vezes, respeitando o `Retry-After`). Não repete se a falha já demorou mais de 40 s nem se a resposta já começou.
+- **Explicação em português** abaixo de cada erro (sem saldo, chave recusada, limite grátis, filtro fora do ar, conversa grande demais) e botão **Tentar com …**, que refaz a resposta com um modelo que respondeu há pouco.
+- **Registro de erros** (`data/logs/erros.jsonl`): cada falha de modelo (com usuário, provedor, modelo, modo, tentativas e ajustes), erro do servidor e erro da interface vira uma linha JSON; chaves e senhas são mascaradas; o arquivo gira aos 5 MB. Configurações → **Erros** (administrador): lista com filtros e busca, os modelos que mais falharam em 7 dias, baixar e apagar.
+
+**Artefatos**
+- Novos tipos: **apresentação** (slides 16:9 com capa, navegação, miniaturas e modo **Apresentar** em tela cheia) e **planilha** (grade com fórmulas: `=B2*C2`, `=SOMA(D2:D9)`, `=MEDIA()`, `MIN`, `MAX`, `CONT`, `ARRED`, `SE`).
+- **Temas de cores** (azul, verde, roxo, laranja, vinho, grafite, oceano) para documentos, apresentações e planilhas: a visualização é como papel/slide formatado e os arquivos baixados saem com as mesmas cores. A IA pode escolher o tema (`tema:`) e você troca no painel.
+- **Edição visual** como no Claude: documentos e slides com barra de formatação (títulos, negrito, itálico, listas, destaque, tabela, link), sem precisar mexer em Markdown; planilhas célula a célula (com linhas e colunas novas); páginas HTML com **edição do texto direto na página** (os scripts ficam pausados e voltam ao salvar). Continua dando para editar o código/Markdown/CSV.
+- **Baixar em vários formatos, já formatados**: documento → Word (.docx), PDF, HTML, PNG, Markdown; apresentação → PowerPoint (.pptx), PDF (um slide por página), HTML apresentável, PNG do slide; planilha → Excel (.xlsx, com fórmulas, cabeçalho colorido, filtros e coluna congelada), CSV, PDF, HTML, PNG; página → HTML, PDF, PNG; diagrama → SVG, PNG; gráfico → PNG, JSON. O PDF usa a janela de impressão do navegador ("Salvar como PDF").
+
+**Outros**
+- **Favicon** e ícones do Casa GPT (aba do navegador, tela inicial do celular) e manifesto para instalar como aplicativo.
+- Testes: 77 no total.
+
 ## 5.0.0 — versão final: saúde dos modelos e revisão geral
 
 **Modelos que não funcionam**
