@@ -8,6 +8,7 @@ import { listAllModels, listProviderModels, clearModelCache, streamChat } from '
 import { normalizeEffort } from './lib/effort.js';
 import { WEB_PROMPT } from './lib/web.js';
 import { FORMAT_PROMPT } from './lib/formatPrompt.js';
+import { sanitizeEdits, userEditNotes } from '../src/artifacts.js';
 import { processUploads, toProviderMessage, MAX_FILES, MAX_FILE_SIZE } from './lib/attachments.js';
 import { loginStatus, startLogin, cancelLogin, getLoginState } from './lib/chatgpt.js';
 import { extractCodeBlocks, collectProjectFiles } from '../src/codefiles.js';
@@ -297,6 +298,7 @@ app.patch('/api/chats/:id', (req, res) => {
   if (Array.isArray(req.body?.tags)) {
     chat.tags = [...new Set(req.body.tags.map(t => String(t).trim().replace(/\s+/g, ' ').slice(0, 30)).filter(Boolean))].slice(0, 10);
   }
+  if (req.body?.artifactEdits && typeof req.body.artifactEdits === 'object') chat.artifactEdits = sanitizeEdits(req.body.artifactEdits);
   // Fixar, arquivar, etiquetar e mover para projeto não mudam a ordem por data.
   saveChat(chat, { touch: typeof req.body?.title === 'string' });
   res.json({ ok: true, chat: { id: chat.id, title: chat.title, pinned: Boolean(chat.pinned), archived: Boolean(chat.archived), projectId: chat.projectId || '', tags: chat.tags || [] } });
@@ -311,7 +313,8 @@ app.post('/api/chats/:id/branch', wrap(async (req, res) => {
   const title = `${chat.title.replace(/ \(ramificação\)$/, '')} (ramificação)`.slice(0, 100);
   const copy = createChat(title, req.user.username, {
     projectId: chat.projectId || '', tags: chat.tags || [], mode: chat.mode === 'agent' ? 'chat' : (chat.mode || 'chat'), model: chat.model || '',
-    messages: structuredClone(chat.messages.slice(0, index + 1))
+    messages: structuredClone(chat.messages.slice(0, index + 1)),
+    artifactEdits: structuredClone(chat.artifactEdits || {})
   });
   // Anexos da conversa original também ficam disponíveis na cópia.
   const source = path.join(UPLOADS_DIR, chat.id);
@@ -618,6 +621,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
       settings.systemPrompt?.trim(),
       userContext,
       FORMAT_PROMPT({ agent: agentMode }),
+      agentMode ? '' : userEditNotes(history, chat.artifactEdits),
       chat.mode === 'code' ? CODE_MODE_PROMPT : '',
       agentMode ? AGENT_PROMPT : '',
       withWeb ? WEB_PROMPT() : '',

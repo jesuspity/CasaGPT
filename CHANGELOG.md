@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 4.0.0 — artefatos
+
+- **Painel de artefatos**: páginas HTML, documentos, código, gráficos, diagramas e figuras abrem ao lado da conversa, com Visualizar/Código, Copiar, Baixar e Tela cheia.
+- **Edição e versões**: edite à mão e salve como nova versão; a IA vê a sua edição na mensagem seguinte. Navegação entre versões (‹ v2/3 ›).
+- **Execução isolada** das páginas (iframe em sandbox, sem acesso ao programa, e sem rede de dados).
+- O painel abre sozinho enquanto a IA escreve o artefato; artefatos entram no .zip de códigos; ramificar a conversa leva as edições junto.
+- Testes novos para artefatos (41 testes no total).
+
 ## 3.8.0 — projetos, memória, organização, usuários e banco de dados
 
 - **Projetos**: instruções próprias, arquivos de referência e conversas agrupadas. Nova conversa dentro de um projeto já segue as instruções dele.

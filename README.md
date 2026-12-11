@@ -1,4 +1,4 @@
-# Casa GPT v3.8
+# Casa GPT v4.0
 
 Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, gera programas e documentos para baixar, **pesquisa na internet**, mostra **fórmulas, gráficos, diagramas, figuras e imagens**, aceita **ditado por voz** e, no **modo Agente**, cria, edita e executa arquivos numa pasta de trabalho de cada conversa.
 
@@ -230,6 +230,17 @@ O botão de **microfone**, ao lado do Enviar, transforma fala em texto no campo 
 - **Ramificar**: abre uma nova conversa com as mensagens até aquele ponto, sem mexer na original.
 - **Paleta de comandos** (**⌘/Ctrl + K**): ações, projetos, modelos e conversas num só lugar. **⌘/Ctrl + ⇧ + O** nova conversa; **⌘/Ctrl + ,** configurações.
 
+## Artefatos (v4.0)
+
+Quando você pede algo grande e autônomo (uma página ou aplicativo HTML, um relatório, um programa completo, um gráfico, um diagrama, uma figura), a IA entrega um **artefato**: um cartão na conversa que abre num **painel ao lado**.
+
+- **Visualizar / Código**: a página HTML roda de verdade no painel; documentos aparecem formatados; gráficos, diagramas e figuras são desenhados.
+- **Editar**: você mexe no conteúdo e salva como **nova versão**. Na mensagem seguinte a IA enxerga a sua edição e continua a partir dela.
+- **Versões**: ‹ v2/3 › navega entre as versões da IA e as suas edições. Pedir uma alteração gera uma nova versão do mesmo artefato.
+- **Baixar / Copiar** o conteúdo, **Tela cheia** e o botão do painel na barra superior para reabrir os artefatos da conversa. Os artefatos também entram no .zip de códigos da conversa.
+- **Execução isolada**: a página roda num quadro sem acesso ao Casa GPT, ao seu login, às conversas nem à rede local, e sem poder enviar dados (`connect-src 'none'`); só carrega scripts embutidos ou de CDNs conhecidas. Mesmo assim, só use "Baixar" e abra fora do programa o que você confiar.
+- A publicação por link ficou de fora de propósito: publicar é tornar algo público, então só entra se você pedir.
+
 ## Banco de dados e cópias de segurança
 
 Desde a v3.8 as conversas, projetos e memória ficam num banco **SQLite** (`data/casagpt.db`), embutido no Node (sem instalar nada). Na primeira abertura as conversas antigas são importadas e a pasta antiga fica em `data/chats-v3.7-backup/`. Uma cópia do banco é feita por dia em `data/backups/` (as 7 mais recentes). Para restaurar, pare o programa e troque `casagpt.db` por uma das cópias.
@@ -326,6 +337,8 @@ CasaGPT/
 │   ├── MessageItem.jsx    # mensagem: versões, comparar, ramificar, lembrar
 │   ├── Composer.jsx       # caixa de mensagem (modos, modelo, internet, voz)
 │   ├── Palette.jsx        # paleta de comandos
+│   ├── ArtifactPanel.jsx  # painel de artefatos (visualizar, editar, versões, baixar)
+│   ├── artifacts.js       # leitura dos blocos ```artefato e das versões (cliente e servidor)
 │   ├── ProjectModal.jsx, PersonalizeModal.jsx, AccountModal.jsx, UsersPanel.jsx, ChatPropsModal.jsx
 │   ├── common.jsx         # peças compartilhadas (diálogo, menu Baixar, ícones de arquivo)
 │   ├── AgentUI.jsx        # lista de ações e painel Arquivos do modo Agente

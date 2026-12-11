@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Check, Download, FileText, FolderOpen, Menu, Paperclip, Pencil, Plus, Settings2, Sparkles, Zap, Code2, Bot, Command
+  Check, Download, FileText, FolderOpen, Menu, Paperclip, Pencil, Plus, Settings2, Sparkles, Zap, Code2, Bot, Command, PanelRight
 } from 'lucide-react';
 import { ToolSteps, WorkspacePanel } from './AgentUI.jsx';
 import MarkdownMessage from './MarkdownMessage.jsx';
@@ -17,6 +17,9 @@ import Palette from './Palette.jsx';
 import ProjectModal from './ProjectModal.jsx';
 import PersonalizeModal from './PersonalizeModal.jsx';
 import AccountModal from './AccountModal.jsx';
+import ArtifactPanel from './ArtifactPanel.jsx';
+import { ArtifactContext } from './ArtifactContext.js';
+import { extractArtifacts, scanArtifacts } from './artifacts.js';
 import { TagsDialog, MoveDialog } from './ChatPropsModal.jsx';
 import { DownloadMenu, Reasoning, storage, store } from './common.jsx';
 import { api, getServer, setToken, IS_HOSTED, OfflineError, AuthError, streamPost } from './api.js';
@@ -46,6 +49,8 @@ export default function App() {
   const [streaming, setStreaming] = useState(null); // { text, reasoning, servedBy, status }
   const [mode, setMode] = useState('chat');
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [artifactId, setArtifactId] = useState(null);
+  const [artifactEdits, setArtifactEdits] = useState({});
   const [filesVersion, setFilesVersion] = useState(0);
   const [theme, setTheme] = useState(() => storage('casa-gpt-theme', 'dark'));
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -64,6 +69,31 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [needLogin, setNeedLogin] = useState(false);
   const [loginMessage, setLoginMessage] = useState('');
+
+  // Artefatos da conversa (versões da IA + edições do usuário) e o que está sendo escrito agora.
+  const artifacts = React.useMemo(() => extractArtifacts(messages, artifactEdits), [messages, artifactEdits]);
+  const liveArtifact = React.useMemo(() => {
+    const items = streaming?.text ? scanArtifacts(streaming.text) : [];
+    const last = items[items.length - 1];
+    return last && !last.closed ? last : null;
+  }, [streaming?.text]);
+  const panelArtifacts = React.useMemo(() => (
+    liveArtifact && !artifacts.some(a => a.id === liveArtifact.id)
+      ? [...artifacts, { id: liveArtifact.id, type: liveArtifact.type, title: liveArtifact.title, lang: liveArtifact.lang, aiCount: 0, versions: [{ content: '', by: 'ia' }] }]
+      : artifacts
+  ), [artifacts, liveArtifact]);
+  const artifactContext = React.useMemo(() => ({
+    open: setArtifactId, activeId: artifactId, byId: Object.fromEntries(artifacts.map(a => [a.id, a]))
+  }), [artifacts, artifactId]);
+  useEffect(() => { if (liveArtifact?.id) setArtifactId(liveArtifact.id); }, [liveArtifact?.id]);
+
+  function saveArtifactEdit(id, content, base) {
+    if (!activeId) return;
+    const next = { ...artifactEdits, [id]: [...(artifactEdits[id] || []), { content, at: Date.now(), base }] };
+    setArtifactEdits(next);
+    api(`/chats/${activeId}`, { method: 'PATCH', json: { artifactEdits: next } }).catch(error => notify(error.message));
+    notify('Nova versão salva.');
+  }
   const textareaRef = useRef(null);
   const scrollRef = useRef(null);
   const abortRef = useRef(null);
@@ -231,6 +261,8 @@ export default function App() {
     setEditing(null);
     setMode(m => (m === 'agent' && user?.agent ? 'agent' : 'chat'));
     setWorkspaceOpen(false);
+    setArtifactId(null);
+    setArtifactEdits({});
     setSidebarOpen(false);
     setTimeout(() => textareaRef.current?.focus(), 0);
   }
@@ -244,6 +276,8 @@ export default function App() {
       setActiveId(id);
       setActiveMeta({ title: chat.title, projectId: chat.projectId || '' });
       setMessages(chat.messages || []);
+      setArtifactEdits(chat.artifactEdits || {});
+      setArtifactId(null);
       const chatMode = chat.mode === 'agent' && !user?.agent ? 'chat' : (chat.mode || 'chat');
       setMode(chatMode);
       setWorkspaceOpen(chatMode === 'agent' && window.innerWidth > 1100);
@@ -322,6 +356,8 @@ export default function App() {
     } else if (finalMessage) {
       setMessages(prev => [...prev, finalMessage]);
       if (finalMessage.error) notify(finalMessage.error);
+      const made = scanArtifacts(finalMessage.text || '').filter(a => a.hasContent);
+      if (made.length) setArtifactId(made[made.length - 1].id);
     }
     abortRef.current = null;
     setStreaming(null);
@@ -486,6 +522,7 @@ export default function App() {
   ];
 
   return (
+    <ArtifactContext.Provider value={artifactContext}>
     <div className="app-shell"
       onDragOver={e => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={e => { if (e.currentTarget === e.target || !e.relatedTarget) setDragging(false); }}
@@ -513,6 +550,9 @@ export default function App() {
           </div>
           <div className="topbar-right">
             <button className="icon-button" onClick={() => setPaletteOpen(true)} title={`Paleta de comandos (${MOD} K)`}><Command size={16} /></button>
+            {artifacts.length > 0 && (
+              <button className={`icon-button ${artifactId ? 'active' : ''}`} onClick={() => setArtifactId(id => (id ? null : artifacts[artifacts.length - 1].id))} title="Artefatos desta conversa"><PanelRight size={17} /></button>
+            )}
             {activeId && user.agent && (mode === 'agent' || workspaceOpen) && (
               <button className={`icon-button ws-toggle ${workspaceOpen ? 'active' : ''}`} onClick={() => setWorkspaceOpen(o => !o)} title="Arquivos da pasta de trabalho"><FolderOpen size={17} /></button>
             )}
@@ -575,6 +615,10 @@ export default function App() {
           onSend={sendMessage} onStop={stop} textareaRef={textareaRef} />
       </main>
 
+      {artifactId && panelArtifacts.length > 0 && (
+        <ArtifactPanel artifacts={panelArtifacts} activeId={artifactId} live={liveArtifact} sending={sending}
+          onSelect={setArtifactId} onClose={() => setArtifactId(null)} onSaveEdit={saveArtifactEdit} notify={notify} />
+      )}
       {workspaceOpen && activeId && user.agent && (
         <WorkspacePanel chatId={activeId} version={filesVersion} busy={sending && mode === 'agent'} notify={notify} onClose={() => setWorkspaceOpen(false)} />
       )}
@@ -595,5 +639,6 @@ export default function App() {
       {dragging && <div className="drop-overlay"><Paperclip size={28} /> Solte para anexar</div>}
       {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
     </div>
+    </ArtifactContext.Provider>
   );
 }

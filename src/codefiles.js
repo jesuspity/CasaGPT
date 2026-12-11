@@ -86,9 +86,22 @@ export function extractCodeBlocks(markdown) {
     const fence = open[2];
     let j = i + 1;
     while (j < lines.length && !new RegExp(`^\\s{0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}\\s*$`).test(lines[j])) j += 1;
-    const code = lines.slice(i + 1, j).join('\n');
-    const lang = (open[3] || '').replace(/[:{].*$/, '');
-    let filename = pathFromInfo(`${open[3].includes(':') ? open[3] : ''} ${open[4]}`.trim());
+    let code = lines.slice(i + 1, j).join('\n');
+    let lang = (open[3] || '').replace(/[:{].*$/, '');
+    let artifactName = '';
+    if (/^(artefato|artifact)$/i.test(lang)) {
+      // Artefato: o cabeçalho (tipo, id, titulo, ---) não faz parte do arquivo.
+      const cut = code.split('\n').slice(0, 10).indexOf('---');
+      const header = cut >= 0 ? code.split('\n').slice(0, cut).join('\n') : '';
+      if (cut >= 0) code = code.split('\n').slice(cut + 1).join('\n');
+      const kind = (header.match(/^\s*tipo\s*:\s*(\S+)/im) || [])[1] || '';
+      const wanted = (header.match(/^\s*linguagem\s*:\s*(\S+)/im) || [])[1] || '';
+      const title = (header.match(/^\s*(?:titulo|título)\s*:\s*(.+)$/im) || [])[1] || (header.match(/^\s*id\s*:\s*(\S+)/im) || [])[1] || 'artefato';
+      const ext = { html: 'html', documento: 'md', svg: 'svg', mermaid: 'mmd', grafico: 'json' }[kind.toLowerCase()] || extensionFor(wanted);
+      artifactName = `${title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'artefato'}.${ext}`;
+      lang = { html: 'html', documento: 'markdown', svg: 'svg', mermaid: 'mermaid', grafico: 'json' }[kind.toLowerCase()] || wanted || 'text';
+    }
+    let filename = artifactName || pathFromInfo(`${open[3].includes(':') ? open[3] : ''} ${open[4]}`.trim());
     if (!filename) {
       for (let k = i - 1, seen = 0; k >= 0 && seen < 2; k -= 1) {
         if (!lines[k].trim()) continue;

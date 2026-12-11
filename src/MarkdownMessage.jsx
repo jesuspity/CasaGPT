@@ -10,6 +10,10 @@ import { extractCodeBlocks } from './codefiles.js';
 import { normalizeMath, isMathOnlyLatex, KATEX_OPTIONS } from './mathText.js';
 import { ChartBlock, MermaidBlock, SvgBlock, MathBlock, ImageView } from './RichBlocks.jsx';
 import { fileUrl } from './api.js';
+import { ArtifactContext } from './ArtifactContext.js';
+import { parseArtifactSource, ARTIFACT_TYPES } from './artifacts.js';
+import { TYPE_ICONS } from './artifactIcons.js';
+import { LoaderCircle, PanelRightOpen } from 'lucide-react';
 
 const CHART_LANGS = new Set(['grafico', 'gráfico', 'graficos', 'gráficos', 'chart', 'chartjs', 'graph', 'plot', 'funcao', 'função', 'grafico-json']);
 
@@ -43,6 +47,26 @@ export function downloadText(filename, text) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Cartão que aparece na mensagem no lugar do bloco ```artefato e abre o painel lateral. */
+function ArtifactCard({ source, closed }) {
+  const ctx = React.useContext(ArtifactContext);
+  const item = React.useMemo(() => parseArtifactSource(source, { closed }), [source, closed]);
+  const known = ctx?.byId?.[item.id];
+  const Icon = TYPE_ICONS[item.type] || PanelRightOpen;
+  const lines = item.content ? item.content.split('\n').length : 0;
+  return (
+    <button type="button" className={`artifact-card ${ctx?.activeId === item.id ? 'active' : ''}`} disabled={!closed || !ctx}
+      onClick={() => ctx?.open(item.id)} title={closed ? 'Abrir no painel' : 'Escrevendo…'}>
+      <span className="artifact-badge"><Icon size={17} /></span>
+      <span className="artifact-card-text">
+        <strong>{item.title}</strong>
+        <small>{ARTIFACT_TYPES[item.type]?.label}{closed ? (known?.versions.length > 1 ? ` · ${known.versions.length} versões` : '') : ` · escrevendo… ${lines} linhas`}</small>
+      </span>
+      {closed ? <PanelRightOpen size={16} className="artifact-card-open" /> : <LoaderCircle size={16} className="spin" />}
+    </button>
+  );
 }
 
 function CodeBlock({ className = '', node, block, children, ...props }) {
@@ -103,6 +127,7 @@ export default function MarkdownMessage({ content, chatId = null, streaming = fa
             if (isBlock && lang) {
               const source = textOf(node).replace(/\n$/, '');
               const closed = !streaming || isClosed(node, text);
+              if (lang === 'artefato' || lang === 'artifact') return <ArtifactCard source={source} closed={closed} />;
               if (CHART_LANGS.has(lang)) return <ChartBlock code={source} closed={closed} />;
               if (lang === 'mermaid') return <MermaidBlock code={source} closed={closed} />;
               if (lang === 'svg' || (['xml', 'html'].includes(lang) && /^\s*<svg[\s>]/i.test(source) && /<\/svg>\s*$/i.test(source))) return <SvgBlock code={source} closed={closed} />;

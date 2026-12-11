@@ -25,6 +25,7 @@ const fake = http.createServer((req, res) => {
     const payload = JSON.parse(body || '{}');
     const system = payload.messages.find(m => m.role === 'system')?.content || '';
     const user = payload.messages.filter(m => m.role === 'user').at(-1)?.content || '';
+    if (String(user).includes('FAZ-ARTEFATO')) return res.end(JSON.stringify({ model: payload.model, choices: [{ message: { content: 'Pronto.\n\n```artefato\ntipo: html\nid: pagina\ntitulo: Página teste\n---\n<!doctype html><p>versao-ia</p>\n```' } }] }));
     res.end(JSON.stringify({ model: payload.model, choices: [{ message: { content: `[${calls}] SYSTEM<<${system}>> USER<<${typeof user === 'string' ? user : ''}>>` } }] }));
   });
 });
@@ -125,6 +126,21 @@ test('isolamento: outro usuário não vê conversa, projeto nem memória', async
   assert.equal((await bia('GET', '/projects')).body.projects.length, 0);
   assert.equal((await bia('GET', '/memory')).body.memories.length, 0);
   assert.equal((await admin('GET', `/chats/${state.chat}`)).status, 404);
+});
+
+test('artefatos: edição do usuário é guardada, chega ao modelo e vai junto na ramificação', async () => {
+  const { body: { chat } } = await ana('POST', '/chats', {});
+  const made = await send(tokens.ana, chat.id, { text: 'FAZ-ARTEFATO', model: 'fake::fake-1' });
+  assert.match(made.text, /```artefato/);
+  const saved = await ana('PATCH', `/chats/${chat.id}`, { artifactEdits: { pagina: [{ content: '<p>EDITADO-PELA-ANA</p>', at: Date.now(), base: 1 }] } });
+  assert.equal(saved.status, 200);
+  assert.equal((await ana('GET', `/chats/${chat.id}`)).body.chat.artifactEdits.pagina[0].base, 1);
+  const next = await send(tokens.ana, chat.id, { text: 'agora mude a cor', model: 'fake::fake-1' });
+  assert.match(next.text, /editou à mão o artefato "Página teste"/);
+  assert.match(next.text, /EDITADO-PELA-ANA/);
+  const copy = await ana('POST', `/chats/${chat.id}/branch`, { messageId: (await ana('GET', `/chats/${chat.id}`)).body.chat.messages[1].id });
+  assert.equal((await ana('GET', `/chats/${copy.body.chat.id}`)).body.chat.artifactEdits.pagina.length, 1);
+  assert.equal((await bia('PATCH', `/chats/${chat.id}`, { artifactEdits: {} })).status, 404);
 });
 
 test('só administradores gerenciam usuários; o admin cria e a pessoa entra', async () => {
