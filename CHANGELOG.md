@@ -1,5 +1,21 @@
 # Histórico de versões
 
+## 3.8.0 — projetos, memória, organização, usuários e banco de dados
+
+- **Projetos**: instruções próprias, arquivos de referência e conversas agrupadas. Nova conversa dentro de um projeto já segue as instruções dele.
+- **Personalização e memória**: "o que saber sobre você", "como responder" e uma lista de fatos que você controla (adicionar, editar, ligar/desligar; botão "Lembrar" nas suas mensagens).
+- **Organização das conversas**: arquivar, etiquetas, mover para projeto; busca dentro do texto das mensagens, com trecho encontrado.
+- **Refazer e comparar**: a resposta anterior vira uma versão (‹ 1/2 ›), com "Outro modelo", "Comparar versões" lado a lado e "Usar esta versão".
+- **Ramificar** uma conversa a partir de qualquer mensagem.
+- **Paleta de comandos** (⌘/Ctrl + K) e atalhos (⌘/Ctrl + ⇧ + O nova conversa). Antes, ⌘/Ctrl + K era "nova conversa".
+- **Senhas em hash** (scrypt com sal): as senhas do `users.json` são convertidas sozinhas na primeira leitura.
+- **Tela de Usuários** nas Configurações (criar, redefinir senha, Agente, administrador, excluir) e **Minha conta** para cada pessoa trocar a própria senha.
+- **Banco SQLite** no lugar de um arquivo por conversa, com importação automática das conversas antigas (guardadas em `data/chats-v3.7-backup/`) e cópia diária em `data/backups/`.
+- **Testes automáticos** (`npm test`): login, banco, projetos, fórmulas, gráficos e um teste de ponta a ponta.
+- `App.jsx` dividido em partes (barra lateral, mensagens, caixa de envio, janelas).
+- Corrigido: a barra de ferramentas da caixa de mensagem sobrepunha o nome do modelo em telas médias.
+- Requisito: Node.js 22.13 ou superior (o SQLite vem embutido).
+
 ## 3.7.0 — fórmulas, gráficos, figuras, imagens e ditado por voz
 
 - **Fórmulas e equações**: além de `$…$` e `$$…$$`, agora aparecem os formatos que o ChatGPT e outros modelos costumam usar (`\( … \)`, `\[ … \]`, `\begin{align}`, `$$` numa linha só, blocos ```` ```math ````). Passo a passo alinhado, resultado em destaque (`\boxed`), química (`\ce{H2O}`) e atalhos como `\sen`, `\tg` e `\R`. Valores em dinheiro ("R$ 10 e R$ 20") não viram mais fórmula.

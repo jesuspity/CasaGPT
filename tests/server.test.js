@@ -1,0 +1,148 @@
+// Teste de ponta a ponta: sobe o servidor de verdade (dados temporários) com um provedor de IA falso.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { tempEnv } from './helpers.js';
+
+const dir = tempEnv('server');
+const data = process.env.CASA_DATA_DIR;
+fs.mkdirSync(data, { recursive: true });
+const PORT = 3400 + Math.floor(Math.random() * 400);
+const API = `http://127.0.0.1:${PORT}/api`;
+let calls = 0;
+
+// Provedor falso (formato OpenAI): devolve o texto do "system" que recebeu, para conferirmos o que chegou ao modelo.
+const fake = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', c => { body += c; });
+  req.on('end', () => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url.endsWith('/models')) return res.end(JSON.stringify({ data: [{ id: 'fake-1' }, { id: 'fake-2' }] }));
+    calls += 1;
+    const payload = JSON.parse(body || '{}');
+    const system = payload.messages.find(m => m.role === 'system')?.content || '';
+    const user = payload.messages.filter(m => m.role === 'user').at(-1)?.content || '';
+    res.end(JSON.stringify({ model: payload.model, choices: [{ message: { content: `[${calls}] SYSTEM<<${system}>> USER<<${typeof user === 'string' ? user : ''}>>` } }] }));
+  });
+});
+await new Promise(r => fake.listen(0, '127.0.0.1', r));
+const fakePort = fake.address().port;
+
+fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
+  apisFile: path.join(dir, 'nao-existe.json'), chatgptAdded: true, systemPrompt: 'Base.',
+  providers: [{ id: 'fake', name: 'Fake', baseURL: `http://127.0.0.1:${fakePort}/v1`, apiKey: 'k', enabled: true }]
+}));
+fs.writeFileSync(process.env.CASA_USERS_FILE, JSON.stringify({ usuarios: [
+  { usuario: 'admin', senha: 'Admin#2026x', nome: 'Admin', admin: true },
+  { usuario: 'ana', senha: 'ana-senha-1', nome: 'Ana' },
+  { usuario: 'bia', senha: 'bia-senha-1', nome: 'Bia' }
+] }));
+
+const server = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), CASA_TUNNEL: '0' }, stdio: 'ignore' });
+for (let i = 0; i < 60; i++) {
+  try { if ((await fetch(`${API}/ping`)).ok) break; } catch { /* aguardando */ }
+  await new Promise(r => setTimeout(r, 250));
+}
+
+async function login(username, password) {
+  const r = await fetch(`${API}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+  return (await r.json()).token;
+}
+const client = token => async (method, route, json) => {
+  const r = await fetch(API + route, { method, headers: { Authorization: `Bearer ${token}`, ...(json ? { 'Content-Type': 'application/json' } : {}) }, body: json ? JSON.stringify(json) : undefined });
+  return { status: r.status, body: await r.json().catch(() => null) };
+};
+async function send(token, chatId, fields) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  const r = await fetch(`${API}/chats/${chatId}/messages`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+  const text = await r.text();
+  const events = text.split('\n\n').map(b => b.split('\n').find(l => l.startsWith('data:'))).filter(Boolean).map(l => JSON.parse(l.slice(5)));
+  return events.find(e => e.type === 'done')?.message;
+}
+
+const tokens = { admin: await login('admin', 'Admin#2026x'), ana: await login('ana', 'ana-senha-1'), bia: await login('bia', 'bia-senha-1') };
+const admin = client(tokens.admin);
+const ana = client(tokens.ana);
+const bia = client(tokens.bia);
+const state = {};
+
+test('o provedor falso aparece como modelo', async () => {
+  const { body } = await ana('GET', '/status');
+  assert.ok(body.models.some(m => m.key === 'fake::fake-1'));
+});
+
+test('instruções pessoais, memória e instruções do projeto chegam ao modelo', async () => {
+  await ana('PUT', '/prefs', { about: 'Sou engenheira', style: 'Seja breve' });
+  await ana('POST', '/memory', { text: 'Uso a norma NBR 5410' });
+  const { body: { project } } = await ana('POST', '/projects', { name: 'Obra X', instructions: 'Termine com ZULU.' });
+  const { body: { chat } } = await ana('POST', '/chats', { projectId: project.id });
+  state.chat = chat.id;
+  const answer = await send(tokens.ana, chat.id, { text: 'Olá', model: 'fake::fake-1' });
+  assert.match(answer.text, /Sou engenheira/);
+  assert.match(answer.text, /Seja breve/);
+  assert.match(answer.text, /NBR 5410/);
+  assert.match(answer.text, /PROJETO "Obra X"/);
+  assert.match(answer.text, /Termine com ZULU\./);
+  assert.match(answer.text, /Base\./);
+});
+
+test('refazer guarda a resposta anterior como versão e dá para trocar', async () => {
+  const again = await send(tokens.ana, state.chat, { model: 'fake::fake-2', regenerate: '1' });
+  assert.equal(again.versions.length, 1);
+  assert.match(again.versions[0].text, /^\[1\]/);
+  assert.match(again.text, /^\[2\]/);
+  const { body: { chat } } = await ana('GET', `/chats/${state.chat}`);
+  assert.equal(chat.messages.length, 2);
+  const swap = await ana('POST', `/chats/${state.chat}/messages/${again.id}/version`, { index: 0 });
+  assert.match(swap.body.message.text, /^\[1\]/);
+  assert.equal(swap.body.message.versions.length, 1);
+  assert.match(swap.body.message.versions[0].text, /^\[2\]/);
+});
+
+test('ramificar copia as mensagens até a escolhida', async () => {
+  const { body: { chat } } = await ana('GET', `/chats/${state.chat}`);
+  const { body: branch } = await ana('POST', `/chats/${state.chat}/branch`, { messageId: chat.messages[0].id });
+  const copy = (await ana('GET', `/chats/${branch.chat.id}`)).body.chat;
+  assert.equal(copy.messages.length, 1);
+  assert.match(copy.title, /\(ramificação\)$/);
+  assert.equal(copy.projectId, chat.projectId);
+  assert.equal((await ana('GET', `/chats/${state.chat}`)).body.chat.messages.length, 2);
+});
+
+test('arquivar e etiquetar via API', async () => {
+  await ana('PATCH', `/chats/${state.chat}`, { tags: ['a', ' a ', 'b'], archived: true });
+  assert.equal((await ana('GET', '/chats')).body.chats.some(c => c.id === state.chat), false);
+  const archived = (await ana('GET', '/chats?archived=1&tag=b')).body.chats;
+  assert.deepEqual(archived.map(c => c.id), [state.chat]);
+});
+
+test('isolamento: outro usuário não vê conversa, projeto nem memória', async () => {
+  assert.equal((await bia('GET', `/chats/${state.chat}`)).status, 404);
+  assert.equal((await bia('GET', '/projects')).body.projects.length, 0);
+  assert.equal((await bia('GET', '/memory')).body.memories.length, 0);
+  assert.equal((await admin('GET', `/chats/${state.chat}`)).status, 404);
+});
+
+test('só administradores gerenciam usuários; o admin cria e a pessoa entra', async () => {
+  assert.equal((await ana('GET', '/users')).status, 403);
+  assert.equal((await ana('POST', '/users', { username: 'x1', password: '123456' })).status, 403);
+  assert.equal((await admin('POST', '/users', { username: 'caio', password: 'caio-123' })).status, 200);
+  assert.ok(await login('caio', 'caio-123'));
+  const list = (await admin('GET', '/users')).body.users;
+  assert.ok(list.some(u => u.username === 'caio'));
+  assert.ok(!JSON.stringify(list).includes('scrypt'));
+});
+
+test('trocar a própria senha devolve uma sessão nova', async () => {
+  const r = await bia('POST', '/auth/password', { current: 'bia-senha-1', next: 'bia-nova-22' });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.token);
+  assert.equal((await bia('GET', '/projects')).status, 401);
+  assert.ok(await login('bia', 'bia-nova-22'));
+});
+
+test.after(() => { server.kill(); fake.close(); fs.rmSync(dir, { recursive: true, force: true }); });

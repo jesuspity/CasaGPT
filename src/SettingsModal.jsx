@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Copy, Globe, AlertCircle, Check, ChevronDown, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle,
-  Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X, LogIn
+  Plug, Plus, Save, Settings2, SlidersHorizontal, Trash2, X, LogIn, Users
 } from 'lucide-react';
 import { api } from './api.js';
+import UsersPanel from './UsersPanel.jsx';
 
 // Login da conta do ChatGPT (assinatura) pelo Codex oficial da OpenAI: código de dispositivo ou navegador deste computador.
 function ChatGPTAccount() {
@@ -229,7 +230,7 @@ function RemoteAccess({ notify }) {
   );
 }
 
-export default function SettingsModal({ onClose, onSaved, status, notify, models }) {
+export default function SettingsModal({ onClose, onSaved, status, notify, models, user }) {
   const [tab, setTab] = useState('providers');
   const [settings, setSettings] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -310,10 +311,11 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
         <div className="settings-tabs">
           <button className={tab === 'providers' ? 'active' : ''} onClick={() => setTab('providers')}><KeyRound size={14} /> Provedores</button>
           <button className={tab === 'general' ? 'active' : ''} onClick={() => setTab('general')}><SlidersHorizontal size={14} /> Geral</button>
+          <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}><Users size={14} /> Usuários</button>
           <button className={tab === 'about' ? 'active' : ''} onClick={() => setTab('about')}><Info size={14} /> Sobre</button>
         </div>
         <div className="settings-body">
-          {!settings ? <div className="settings-loading"><LoaderCircle size={18} className="spin" /> Carregando…</div> : tab === 'providers' ? (
+          {tab === 'users' ? <UsersPanel me={user} notify={notify} /> : !settings ? <div className="settings-loading"><LoaderCircle size={18} className="spin" /> Carregando…</div> : tab === 'providers' ? (
             <>
               <div className={`apis-file-banner ${settings.apisFileFound ? 'ok' : 'err'}`}>
                 {settings.apisFileFound ? <Check size={14} /> : <AlertCircle size={14} />}
@@ -377,11 +379,11 @@ export default function SettingsModal({ onClose, onSaved, status, notify, models
             </div>
           )}
         </div>
-        <div className="settings-footer">
+        {tab !== 'users' && <div className="settings-footer">
           <span className="muted">{dirty ? 'Alterações não salvas' : 'Tudo salvo'}</span>
           <button className="secondary-button" onClick={close}>Fechar</button>
           <button className="primary-button" onClick={save} disabled={saving || !dirty}>{saving ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />} Salvar</button>
-        </div>
+        </div>}
       </div>
     </div>
   );

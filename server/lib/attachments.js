@@ -176,7 +176,7 @@ export async function processUploads(chatId, files = [], { onStatus } = {}) {
   return out;
 }
 
-function readText(chatId, file) {
+export function readText(chatId, file) {
   try { return fs.readFileSync(`${uploadPath(chatId, file.stored)}.txt`, 'utf8'); } catch { return ''; }
 }
 

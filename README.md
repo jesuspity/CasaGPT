@@ -1,4 +1,4 @@
-# Casa GPT v3.7
+# Casa GPT v3.8
 
 Chat no estilo ChatGPT que conversa **diretamente** com vários provedores de IA (ChatGPT pela sua conta, FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros), lê PDFs (inclusive digitalizados), arquivos do Office e do LibreOffice, gera programas e documentos para baixar, **pesquisa na internet**, mostra **fórmulas, gráficos, diagramas, figuras e imagens**, aceita **ditado por voz** e, no **modo Agente**, cria, edita e executa arquivos numa pasta de trabalho de cada conversa.
 
@@ -49,8 +49,12 @@ O programa pede login. Os usuários ficam em **`users.json`**, na pasta do progr
 }
 ```
 
-- **Troque as senhas padrão.** Edite o arquivo com qualquer editor; vale no próximo login, sem reiniciar.
+- **As senhas são guardadas em hash** (scrypt, com sal): na primeira vez que o programa lê o `users.json`, ele troca cada senha escrita em texto por um código que ninguém consegue desfazer. Você não precisa fazer nada, e quem abrir o arquivo (ou uma cópia dele) não vê as senhas.
+- **Gerenciar pelo próprio programa:** Configurações → **Usuários** (só administradores) cria usuários, define nova senha, libera o modo Agente, promove a administrador e exclui. Cada pessoa troca a própria senha em **Minha conta** (ícone de chave na barra lateral).
+- Também dá para editar o arquivo à mão: escreva a senha comum no campo `senha` e, ao ler o arquivo, o programa a converte em hash. Vale no próximo login, sem reiniciar.
+- **Troque as senhas padrão** (a tela Usuários marca quem ainda usa "senha padrão"; elas não entram de fora de casa).
 - Trocar a senha ou remover um usuário desconecta as sessões abertas dele.
+- Esqueceu uma senha? Um administrador define outra em Configurações → Usuários. Se esquecer a do único administrador, apague o `users.json` (ele é recriado com as contas padrão) ou escreva uma senha nova no campo `senha`.
 - `"admin": true` permite alterar Configurações (provedores e chaves). Cada usuário vê só as próprias conversas.
 - `"agente": true` libera o **modo Agente** para um usuário comum (administradores já têm por padrão). Exemplo: `{ "usuario": "eletrica", "senha": "…", "nome": "Elétrica", "admin": false, "agente": true }`.
 - Conversas criadas antes do login existir ficam com os administradores.
@@ -217,9 +221,27 @@ O botão de **microfone**, ao lado do Enviar, transforma fala em texto no campo 
 - **Firefox, Brave e outros**: o áudio é gravado e transcrito no servidor pelo Whisper da Groq, com a chave da Groq já configurada (até 5 minutos por vez; o áudio não fica salvo).
 - Comandos falados: "vírgula", "ponto final", "ponto de interrogação", "ponto de exclamação", "dois pontos", "ponto e vírgula", "nova linha", "novo parágrafo".
 
+## Projetos, memória e organização (v3.8)
+
+- **Projetos**: reúnem instruções próprias, arquivos de referência (até 30; PDF, Word, Excel… o texto é lido e enviado ao modelo, até cerca de 40 mil caracteres) e as conversas de um assunto. Crie em **Projetos → +** na barra lateral; clique no nome para filtrar e em ✎ para editar. Nova conversa com o filtro ligado já nasce dentro do projeto. Excluir um projeto não apaga as conversas.
+- **Personalização e memória** (ícone de cérebro na barra lateral): "o que devo saber sobre você" e "como responder" valem para todas as suas conversas. A **memória** é uma lista de fatos que você adiciona, edita, liga e desliga; o botão **Lembrar** numa mensagem sua guarda o texto lá. Nada entra na memória sem você ver.
+- **Organização**: fixar, **arquivar** (aba Arquivadas), **etiquetas** (#nome, com filtro) e mover para projeto, pelo menu ⋯ de cada conversa. A **busca** olha também o texto das mensagens e mostra o trecho encontrado.
+- **Refazer e comparar**: **Refazer** e **Outro modelo** guardam a resposta anterior como outra versão (‹ 1/2 ›). **Comparar versões** mostra lado a lado; **Usar esta versão** escolhe qual continua valendo.
+- **Ramificar**: abre uma nova conversa com as mensagens até aquele ponto, sem mexer na original.
+- **Paleta de comandos** (**⌘/Ctrl + K**): ações, projetos, modelos e conversas num só lugar. **⌘/Ctrl + ⇧ + O** nova conversa; **⌘/Ctrl + ,** configurações.
+
+## Banco de dados e cópias de segurança
+
+Desde a v3.8 as conversas, projetos e memória ficam num banco **SQLite** (`data/casagpt.db`), embutido no Node (sem instalar nada). Na primeira abertura as conversas antigas são importadas e a pasta antiga fica em `data/chats-v3.7-backup/`. Uma cópia do banco é feita por dia em `data/backups/` (as 7 mais recentes). Para restaurar, pare o programa e troque `casagpt.db` por uma das cópias.
+
+## Testes
+
+`npm test` roda testes automáticos (login e senhas, banco, projetos e memória, fórmulas e gráficos, e um teste de ponta a ponta com um provedor de IA falso). Eles usam pastas temporárias e nunca tocam nos seus dados.
+
 ## Recursos
 
-- Conversas múltiplas salvas em `data/chats/` (JSON), com busca, fixar, renomear, excluir e baixar (Markdown, Word, LibreOffice, PDF, .zip de códigos).
+- Conversas múltiplas salvas em banco SQLite (`data/casagpt.db`), com busca no conteúdo, fixar, arquivar, etiquetas, projetos, renomear, excluir e baixar (Markdown, Word, LibreOffice, PDF, .zip de códigos).
+- Projetos, memória e instruções personalizadas, ramificar conversas, versões de resposta e paleta de comandos (veja acima).
 - Seletor de modelos com busca, agrupamento por provedor e favoritos ★.
 - Respostas em streaming, com botão para interromper (a parte já gerada é salva).
 - Exibe o raciocínio dos modelos que o fornecem (ex.: gpt-oss, Qwen) e qual modelo atendeu no modo `auto`.
@@ -237,7 +259,7 @@ O botão de **microfone**, ao lado do Enviar, transforma fala em texto no campo 
 
 ## Como usar
 
-Requisitos: Node.js 20.19+ (recomendado 22 LTS).
+Requisitos: Node.js 22.13+ (recomendado 24 LTS), porque o banco de dados SQLite vem embutido no Node.
 
 **macOS:** dê dois cliques em `start.command`.
 **Windows:** dê dois cliques em `start.bat`.
@@ -276,7 +298,8 @@ CasaGPT/
 ├── users.example.json     # modelo de users.json
 ├── backup-v1/, backup-v2/ # versões anteriores (só locais; no GitHub, tags v1.0.0 e v2.0.0)
 ├── .github/workflows/pages.yml  # publica o site no GitHub Pages
-├── data/                  # conversas, anexos e settings.json (criado automaticamente)
+├── data/                  # casagpt.db (conversas, projetos, memória), backups/, anexos e settings.json (criado automaticamente)
+├── tests/                 # testes automáticos (npm test)
 ├── server/
 │   ├── index.js           # API HTTP + streaming
 │   ├── lib/
@@ -291,10 +314,20 @@ CasaGPT/
 │   │   ├── formatPrompt.js # instruções de fórmulas, gráficos, diagramas e figuras enviadas aos modelos
 │   │   ├── workspace.js   # pasta de trabalho de cada conversa (caminhos confinados)
 │   │   ├── sandbox.js     # execução de comandos no sandbox do macOS
-│   │   └── storage.js     # gravação das conversas
+│   │   ├── db.js          # banco SQLite, importação das conversas antigas e backup diário
+│   │   ├── storage.js     # conversas: listar, buscar, salvar, excluir
+│   │   ├── projects.js    # projetos, arquivos de referência, memória e contexto enviado ao modelo
+│   │   ├── passwords.js   # senhas em hash (scrypt)
+│   │   └── auth.js        # login, sessões e gerenciamento de usuários
 │   └── mcp-server.js      # ferramentas do Agente para o ChatGPT (protocolo MCP)
 ├── src/                   # interface React
-│   ├── App.jsx
+│   ├── App.jsx            # estado geral e ligação das partes
+│   ├── Sidebar.jsx        # projetos, etiquetas, busca e lista de conversas
+│   ├── MessageItem.jsx    # mensagem: versões, comparar, ramificar, lembrar
+│   ├── Composer.jsx       # caixa de mensagem (modos, modelo, internet, voz)
+│   ├── Palette.jsx        # paleta de comandos
+│   ├── ProjectModal.jsx, PersonalizeModal.jsx, AccountModal.jsx, UsersPanel.jsx, ChatPropsModal.jsx
+│   ├── common.jsx         # peças compartilhadas (diálogo, menu Baixar, ícones de arquivo)
 │   ├── AgentUI.jsx        # lista de ações e painel Arquivos do modo Agente
 │   ├── ModelPicker.jsx
 │   ├── EffortPicker.jsx   # botão Esforço da barra de mensagem

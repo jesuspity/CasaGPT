@@ -2,7 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs';
-import { ROOT, listChats, getChat, saveChat, createChat, deleteChat, newId, uploadPath } from './lib/storage.js';
+import { ROOT, UPLOADS_DIR, listChats, listTags, getChat, saveChat, createChat, deleteChat, newId, uploadPath } from './lib/storage.js';
 import { getSettings, saveSettings, publicSettings, resolveKey } from './lib/settings.js';
 import { listAllModels, listProviderModels, clearModelCache, streamChat } from './lib/providers.js';
 import { normalizeEffort } from './lib/effort.js';
@@ -16,7 +16,8 @@ import { sandboxAvailable } from './lib/sandbox.js';
 import { AGENT_PROMPT } from './lib/agentTools.js';
 import { runAgent } from './lib/agent.js';
 import { streamChatGPT } from './lib/chatgpt.js';
-import { login, logout, authenticate, tokenFrom, loadUsers, USERS_FILE } from './lib/auth.js';
+import { login, logout, authenticate, tokenFrom, loadUsers, USERS_FILE, listUsersAdmin, createUser, updateUser, deleteUser, changeOwnPassword, startSession } from './lib/auth.js';
+import { listProjects, getProject, createProject, updateProject, deleteProject, addProjectFiles, removeProjectFile, getPrefs, setPrefs, listMemories, addMemory, updateMemory, deleteMemory, buildUserContext } from './lib/projects.js';
 import { startTunnel, stopTunnel, tunnelState } from './lib/tunnel.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
@@ -111,6 +112,51 @@ app.post('/api/remote', requireAdmin, (req, res) => {
   res.json(enabled ? startTunnel(PORT) : stopTunnel());
 });
 app.post('/api/auth/logout', (req, res) => { logout(tokenFrom(req)); res.json({ ok: true }); });
+
+// Cada pessoa troca a própria senha; a troca encerra as outras sessões e devolve uma sessão nova para esta.
+app.post('/api/auth/password', (req, res) => {
+  try {
+    changeOwnPassword(req.user.username, req.body?.current, req.body?.next);
+    res.json(startSession(req.user.username));
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+// ---------- Usuários (administradores) ----------
+const userRoute = fn => (req, res) => {
+  try { res.json(fn(req)); } catch (error) { res.status(error.status || 500).json({ error: error.message }); }
+};
+app.get('/api/users', requireAdmin, userRoute(() => ({ users: listUsersAdmin() })));
+app.post('/api/users', requireAdmin, userRoute(req => ({ user: createUser(req.body || {}) })));
+app.patch('/api/users/:username', requireAdmin, userRoute(req => ({ user: updateUser(req.params.username, req.body || {}, { actor: req.user.username }) })));
+app.delete('/api/users/:username', requireAdmin, userRoute(req => ({ ok: deleteUser(req.params.username, { actor: req.user.username }) })));
+
+// ---------- Memória e instruções personalizadas ----------
+app.get('/api/memory', userRoute(req => ({ memories: listMemories(req.user.username), prefs: getPrefs(req.user.username) })));
+app.post('/api/memory', userRoute(req => ({ memory: addMemory(req.user.username, req.body?.text) })));
+app.patch('/api/memory/:id', userRoute(req => ({ memory: updateMemory(req.user.username, req.params.id, req.body || {}) })));
+app.delete('/api/memory/:id', userRoute(req => ({ ok: deleteMemory(req.user.username, req.params.id) })));
+app.put('/api/prefs', userRoute(req => ({ prefs: setPrefs(req.user.username, req.body || {}) })));
+
+// ---------- Projetos ----------
+app.get('/api/projects', userRoute(req => ({ projects: listProjects(req.user.username) })));
+app.post('/api/projects', userRoute(req => ({ project: createProject(req.user.username, req.body || {}) })));
+app.get('/api/projects/:id', userRoute(req => {
+  const project = getProject(req.user.username, req.params.id);
+  if (!project) throw Object.assign(new Error('Projeto não encontrado.'), { status: 404 });
+  return { project };
+}));
+app.patch('/api/projects/:id', userRoute(req => ({ project: updateProject(req.user.username, req.params.id, req.body || {}) })));
+app.delete('/api/projects/:id', userRoute(req => ({ ok: deleteProject(req.user.username, req.params.id) })));
+app.post('/api/projects/:id/files', (req, res, next) => uploadFiles(req, res, next), async (req, res) => {
+  try {
+    res.json({ project: await addProjectFiles(req.user.username, req.params.id, req.files || []) });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+app.delete('/api/projects/:id/files/:stored', userRoute(req => ({ project: removeProjectFile(req.user.username, req.params.id, req.params.stored) })));
 
 // Cada usuário só acessa as próprias conversas; conversas antigas sem dono ficam com os administradores.
 function ownChat(req, id = req.params.id) {
@@ -208,10 +254,23 @@ app.post('/api/providers/test', requireAdmin, wrap(async (req, res) => {
 
 // ---------- Conversas ----------
 
-app.get('/api/chats', (req, res) => res.json({ chats: listChats(req.user) }));
+app.get('/api/chats', (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 100);
+  res.json({
+    chats: listChats(req.user, {
+      archived: req.query.archived === '1',
+      projectId: typeof req.query.project === 'string' ? req.query.project : undefined,
+      tag: typeof req.query.tag === 'string' && req.query.tag ? req.query.tag : undefined,
+      q: q || undefined
+    }),
+    tags: listTags(req.user)
+  });
+});
 
 app.post('/api/chats', (req, res) => {
-  const chat = createChat(String(req.body?.title || 'Nova conversa').slice(0, 100), req.user.username);
+  const projectId = String(req.body?.projectId || '');
+  if (projectId && !getProject(req.user.username, projectId)) return res.status(400).json({ error: 'Projeto não encontrado.' });
+  const chat = createChat(String(req.body?.title || 'Nova conversa').slice(0, 100), req.user.username, projectId ? { projectId } : {});
   res.json({ chat });
 });
 
@@ -230,8 +289,51 @@ app.patch('/api/chats/:id', (req, res) => {
     chat.title = title;
   }
   if (typeof req.body?.pinned === 'boolean') chat.pinned = req.body.pinned;
-  saveChat(chat);
-  res.json({ ok: true });
+  if (typeof req.body?.archived === 'boolean') chat.archived = req.body.archived;
+  if (typeof req.body?.projectId === 'string') {
+    if (req.body.projectId && !getProject(req.user.username, req.body.projectId)) return res.status(400).json({ error: 'Projeto não encontrado.' });
+    chat.projectId = req.body.projectId;
+  }
+  if (Array.isArray(req.body?.tags)) {
+    chat.tags = [...new Set(req.body.tags.map(t => String(t).trim().replace(/\s+/g, ' ').slice(0, 30)).filter(Boolean))].slice(0, 10);
+  }
+  // Fixar, arquivar, etiquetar e mover para projeto não mudam a ordem por data.
+  saveChat(chat, { touch: typeof req.body?.title === 'string' });
+  res.json({ ok: true, chat: { id: chat.id, title: chat.title, pinned: Boolean(chat.pinned), archived: Boolean(chat.archived), projectId: chat.projectId || '', tags: chat.tags || [] } });
+});
+
+// Ramifica: nova conversa com as mensagens até a indicada (inclusive), para seguir por outro caminho.
+app.post('/api/chats/:id/branch', wrap(async (req, res) => {
+  const chat = ownChat(req);
+  if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
+  const index = chat.messages.findIndex(m => m.id === req.body?.messageId);
+  if (index < 0) return res.status(404).json({ error: 'Mensagem não encontrada.' });
+  const title = `${chat.title.replace(/ \(ramificação\)$/, '')} (ramificação)`.slice(0, 100);
+  const copy = createChat(title, req.user.username, {
+    projectId: chat.projectId || '', tags: chat.tags || [], mode: chat.mode === 'agent' ? 'chat' : (chat.mode || 'chat'), model: chat.model || '',
+    messages: structuredClone(chat.messages.slice(0, index + 1))
+  });
+  // Anexos da conversa original também ficam disponíveis na cópia.
+  const source = path.join(UPLOADS_DIR, chat.id);
+  if (fs.existsSync(source)) fs.cpSync(source, path.join(UPLOADS_DIR, copy.id), { recursive: true });
+  res.json({ chat: { id: copy.id, title: copy.title } });
+}));
+
+// Define qual versão de uma resposta refeita fica valendo (as outras continuam guardadas).
+app.post('/api/chats/:id/messages/:messageId/version', (req, res) => {
+  const chat = ownChat(req);
+  if (!chat) return res.status(404).json({ error: 'Conversa não encontrada.' });
+  const message = chat.messages.find(m => m.id === req.params.messageId);
+  const versions = message?.versions;
+  const index = Number(req.body?.index);
+  if (!message || !Array.isArray(versions) || !Number.isInteger(index) || !versions[index]) return res.status(404).json({ error: 'Versão não encontrada.' });
+  const { versions: _own, ...current } = message;
+  const chosen = versions[index];
+  const rest = versions.filter((_, i) => i !== index);
+  const swapped = { ...chosen, versions: [...rest, current] };
+  chat.messages[chat.messages.indexOf(message)] = swapped;
+  saveChat(chat, { touch: false });
+  res.json({ message: swapped });
 });
 
 app.delete('/api/chats/:id', (req, res) => {
@@ -466,8 +568,9 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   if (req.body?.mode !== undefined) chat.mode = ['code', 'agent'].includes(req.body.mode) ? req.body.mode : 'chat';
   if (chat.mode === 'agent' && !req.user.agent) return res.status(403).json({ error: 'Seu usuário não tem o modo Agente liberado (peça ao administrador: "agente": true no users.json).' });
 
+  let previousAnswer = null;
   if (regenerate) {
-    while (chat.messages.length && chat.messages.at(-1).role === 'assistant') chat.messages.pop();
+    while (chat.messages.length && chat.messages.at(-1).role === 'assistant') { const popped = chat.messages.pop(); previousAnswer ||= popped; }
     if (!chat.messages.length) return res.status(400).json({ error: 'Não há mensagem para refazer.' });
   } else if (!text && !(req.files || []).length) {
     return res.status(400).json({ error: 'Escreva uma mensagem ou anexe um arquivo.' });
@@ -509,9 +612,11 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   // Internet: o ChatGPT usa a busca da própria OpenAI; os demais, as ferramentas web_search e read_url do Casa GPT.
   const webTools = web && provider.type !== 'chatgpt' && (!agentMode || settings.agentNetwork !== false);
   const historyMessages = history.map((m, i) => toProviderMessage(chat.id, m, { includeImages: i >= lastUserIndex - 2 }));
+  const userContext = buildUserContext(req.user.username, chat.projectId || '');
   const buildMessages = withWeb => {
     const systemPrompt = [
       settings.systemPrompt?.trim(),
+      userContext,
       FORMAT_PROMPT({ agent: agentMode }),
       chat.mode === 'code' ? CODE_MODE_PROMPT : '',
       agentMode ? AGENT_PROMPT : '',
@@ -574,6 +679,11 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   assistant.steps?.forEach(step => { if (step.status === 'running') step.status = 'stopped'; });
   assistant.text = assistant.text.trim();
   assistant.durationMs = Date.now() - started;
+  // Refazer guarda a resposta anterior como outra versão (dá para voltar a ela ou comparar).
+  if (previousAnswer) {
+    const { versions: older = [], ...rest } = previousAnswer;
+    assistant.versions = [...older, rest].slice(-8);
+  }
   if (!assistant.reasoning) delete assistant.reasoning;
   const fresh = getChat(chat.id);
   if (fresh) {

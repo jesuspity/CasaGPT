@@ -1,11 +1,11 @@
 {
   "name": "casa-gpt",
-  "version": "3.7.0",
+  "version": "3.8.0",
   "private": true,
   "description": "Casa GPT v3 — chatbot local com vários provedores de IA (FreeLLM API, OpenRouter, Groq, Google AI Studio, Ollama e outros)",
   "type": "module",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "concurrently -k -n API,WEB -c blue,green \"npm:server:dev\" \"npm:client:dev\"",
@@ -14,7 +14,8 @@
     "build": "vite build",
     "start": "node server/index.js",
     "app": "vite build && node server/index.js",
-    "check": "node --check server/index.js"
+    "check": "node --check server/index.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

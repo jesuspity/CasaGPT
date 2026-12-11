@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ROOT, DATA_DIR, readJSON, writeJSON } from './storage.js';
+import { hashPassword, verifyPassword, verifyDummy, isHashed, validateNewPassword } from './passwords.js';
 
 export const USERS_FILE = process.env.CASA_USERS_FILE || path.join(ROOT, 'users.json');
 const EXAMPLE_FILE = path.join(ROOT, 'users.example.json');
@@ -15,14 +16,51 @@ if (!fs.existsSync(USERS_FILE) && fs.existsSync(EXAMPLE_FILE)) {
   console.log(`Arquivo de usuários criado em ${USERS_FILE}. Troque as senhas padrão!`);
 }
 
+/** Estrutura do arquivo: lista de usuários + onde ela fica (para regravar sem perder o resto). */
+function readUsersFile() {
+  const json = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+  if (Array.isArray(json)) return { json, list: json, wrap: false };
+  const key = json.usuarios ? 'usuarios' : json.users ? 'users' : 'usuarios';
+  json[key] ||= [];
+  return { json, list: json[key], wrap: true };
+}
+const passwordKey = u => ('senha' in u ? 'senha' : 'password' in u ? 'password' : 'senha');
+
+function writeUsersFile(json) {
+  const tmp = `${USERS_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(json, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, USERS_FILE);
+  usersCache.mtime = 0;
+}
+
+/** Senhas escritas em texto no users.json viram hash (uma vez); quem edita o arquivo à mão pode continuar digitando a senha comum. */
+function upgradePlainPasswords() {
+  try {
+    const { json, list } = readUsersFile();
+    let changed = 0;
+    for (const user of list) {
+      const key = passwordKey(user);
+      const value = user[key];
+      if (value && !isHashed(value)) { user[key] = hashPassword(String(value)); changed += 1; }
+    }
+    if (changed) {
+      writeUsersFile(json);
+      console.log(`Segurança: ${changed} senha(s) do users.json passaram a ser guardadas em hash (ninguém consegue ler a senha no arquivo).`);
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error(`Não foi possível proteger as senhas de ${USERS_FILE}: ${error.message}`);
+  }
+}
+
 /** Lê users.json a cada chamada (com cache por data de modificação) para que edições valham na hora. */
 let usersCache = { mtime: 0, users: [] };
 export function loadUsers() {
   try {
-    const { mtimeMs } = fs.statSync(USERS_FILE);
+    let { mtimeMs } = fs.statSync(USERS_FILE);
     if (mtimeMs !== usersCache.mtime) {
-      const json = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
-      const list = Array.isArray(json) ? json : (json.usuarios || json.users || []);
+      upgradePlainPasswords();
+      ({ mtimeMs } = fs.statSync(USERS_FILE));
+      const { list } = readUsersFile();
       usersCache = {
         mtime: mtimeMs,
         users: list
@@ -45,12 +83,6 @@ export function loadUsers() {
 }
 
 const fingerprint = user => crypto.createHash('sha256').update(`${user.username}\0${user.password}`).digest('hex').slice(0, 24);
-
-function safeEqual(a, b) {
-  const x = crypto.createHash('sha256').update(String(a)).digest();
-  const y = crypto.createHash('sha256').update(String(b)).digest();
-  return crypto.timingSafeEqual(x, y);
-}
 
 // Sessões: o token fica no navegador; aqui guardamos só o hash dele.
 let sessions = readJSON(SESSIONS_FILE, {});
@@ -100,14 +132,14 @@ export function login(username, password, ip, { remote = false } = {}) {
   checkThrottle(ip, remote);
   const name = String(username || '').trim().toLowerCase();
   const user = loadUsers().find(u => u.username === name);
-  // Compara mesmo quando o usuário não existe, para não revelar quais usuários existem.
-  const ok = safeEqual(user ? user.password : crypto.randomUUID(), String(password || '')) && Boolean(user);
+  // Confere mesmo quando o usuário não existe, para não revelar quais usuários existem (nem pelo tempo de resposta).
+  const ok = user ? verifyPassword(password, user.password) : verifyDummy(password);
   if (!ok) {
     registerFailure(ip);
     throw Object.assign(new Error('Usuário ou senha incorretos.'), { status: 401 });
   }
   failures.delete(ip);
-  if (remote && defaultPasswords().has(user.password)) {
+  if (remote && [...defaultPasswords()].some(plain => verifyPassword(plain, user.password))) {
     throw Object.assign(new Error('Esta conta ainda usa a senha padrão. Troque-a no users.json para entrar de fora de casa.'), { status: 403 });
   }
   const token = crypto.randomBytes(32).toString('base64url');
@@ -146,4 +178,85 @@ export function tokenFrom(req) {
   // Imagens e downloads (<img>, <a href>) não enviam cabeçalhos: aceitam ?token=.
   if (req.method === 'GET' && typeof req.query?.token === 'string') return req.query.token;
   return '';
+}
+
+
+// ---------- Gerenciamento de usuários (tela Usuários, só administradores) ----------
+const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
+const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+
+export function listUsersAdmin() {
+  const defaults = [...defaultPasswords()];
+  return loadUsers().map(u => ({ ...publicUser(u), defaultPassword: defaults.some(plain => verifyPassword(plain, u.password)) }));
+}
+
+function findRaw(list, username) {
+  return list.find(u => String(u.usuario ?? u.username ?? '').trim().toLowerCase() === username);
+}
+const adminCount = list => list.filter(u => u.admin).length;
+
+export function createUser({ username, name, password, admin = false, agent = false }) {
+  const login = String(username || '').trim().toLowerCase();
+  if (!USERNAME_RE.test(login)) throw fail('Usuário: 2 a 32 letras minúsculas, números, ponto, hífen ou sublinhado.');
+  const problem = validateNewPassword(password);
+  if (problem) throw fail(problem);
+  const { json, list } = readUsersFile();
+  if (findRaw(list, login)) throw fail('Já existe um usuário com esse nome.', 409);
+  list.push({ usuario: login, senha: hashPassword(password), nome: String(name || login).trim().slice(0, 60) || login, admin: Boolean(admin), agente: Boolean(agent || admin) });
+  writeUsersFile(json);
+  return publicUser(loadUsers().find(u => u.username === login));
+}
+
+export function updateUser(username, patch, { actor } = {}) {
+  const login = String(username || '').trim().toLowerCase();
+  const { json, list } = readUsersFile();
+  const raw = findRaw(list, login);
+  if (!raw) throw fail('Usuário não encontrado.', 404);
+  if (typeof patch.name === 'string') raw.nome = patch.name.trim().slice(0, 60) || login;
+  if (patch.admin !== undefined) {
+    if (!patch.admin && raw.admin && adminCount(list) <= 1) throw fail('Precisa existir pelo menos um administrador.');
+    if (!patch.admin && login === actor) throw fail('Você não pode tirar o próprio acesso de administrador.');
+    raw.admin = Boolean(patch.admin);
+  }
+  if (patch.agent !== undefined) raw.agente = Boolean(patch.agent);
+  if (patch.password !== undefined && patch.password !== '') {
+    const problem = validateNewPassword(patch.password);
+    if (problem) throw fail(problem);
+    raw[passwordKey(raw)] = hashPassword(patch.password);
+  }
+  writeUsersFile(json);
+  return publicUser(loadUsers().find(u => u.username === login));
+}
+
+export function deleteUser(username, { actor } = {}) {
+  const login = String(username || '').trim().toLowerCase();
+  if (login === actor) throw fail('Você não pode excluir o próprio usuário.');
+  const { json, list } = readUsersFile();
+  const raw = findRaw(list, login);
+  if (!raw) throw fail('Usuário não encontrado.', 404);
+  if (raw.admin && adminCount(list) <= 1) throw fail('Precisa existir pelo menos um administrador.');
+  list.splice(list.indexOf(raw), 1);
+  writeUsersFile(json);
+  return true;
+}
+
+/** Cada pessoa troca a própria senha (exige a senha atual). As outras sessões dela são encerradas. */
+export function changeOwnPassword(username, current, next) {
+  const user = loadUsers().find(u => u.username === username);
+  if (!user || !verifyPassword(current, user.password)) throw fail('A senha atual não confere.', 403);
+  const problem = validateNewPassword(next);
+  if (problem) throw fail(problem);
+  if (verifyPassword(next, user.password)) throw fail('A nova senha precisa ser diferente da atual.');
+  updateUser(username, { password: next });
+  return true;
+}
+
+/** Cria uma sessão nova para o usuário (usado depois de trocar a senha, já que a troca encerra as anteriores). */
+export function startSession(username) {
+  const user = loadUsers().find(u => u.username === username);
+  if (!user) throw fail('Usuário não encontrado.', 404);
+  const token = crypto.randomBytes(32).toString('base64url');
+  sessions[hashToken(token)] = { username: user.username, fp: fingerprint(user), created: Date.now(), expires: Date.now() + SESSION_DAYS * 86400000 };
+  persist();
+  return { token, user: publicUser(user) };
 }

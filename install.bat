@@ -6,7 +6,7 @@ echo  Casa GPT - instalacao das dependencias
 echo ==========================================
 node --version >nul 2>&1
 if errorlevel 1 (
-  echo ERRO: Node.js nao encontrado. Instale Node.js 20.19 ou superior.
+  echo ERRO: Node.js nao encontrado. Instale Node.js 22.13 ou superior (recomendado 24 LTS).
   pause
   exit /b 1
 )
