@@ -96,7 +96,10 @@ export async function importSkills(owner, files) {
     if (lower.endsWith('.zip')) {
       const { default: JSZip } = await import('jszip');
       const zip = await JSZip.loadAsync(file.buffer);
-      const entries = Object.values(zip.files).filter(e => !e.dir && !/(^|\/)(__MACOSX|node_modules|\.git)\//.test(e.name));
+      const entries = Object.values(zip.files).filter(e => !e.dir && !/(^|\/)(__MACOSX|node_modules|\.git)\//.test(e.name) && /\.(md|markdown|txt)$/i.test(e.name));
+      // Proteção contra "bomba zip": confere o tamanho descompactado antes de abrir.
+      const size = e => Number(e._data?.uncompressedSize ?? 0);
+      if (entries.some(e => size(e) > 2_000_000) || entries.reduce((n, e) => n + size(e), 0) > 8_000_000) throw fail('O .zip tem textos grandes demais para skills (limite: 2 MB por arquivo, 8 MB no total).');
       const roots = entries.filter(e => /(^|\/)SKILL\.md$/i.test(e.name));
       const standalone = !roots.length ? entries.filter(e => /\.md$/i.test(e.name)) : [];
       for (const entry of roots) {

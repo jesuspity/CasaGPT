@@ -77,7 +77,8 @@ export function loadUsers() {
     }
   } catch (error) {
     if (usersCache.mtime !== -1) console.error(`Não foi possível ler ${USERS_FILE}: ${error.message}`);
-    usersCache = { mtime: -1, users: [] };
+    // Falha passageira (sincronização do Drive, JSON editado à mão): mantém a última lista boa e não derruba as sessões.
+    usersCache = { mtime: -1, users: error.code === 'ENOENT' ? [] : usersCache.users, failed: error.code !== 'ENOENT' };
   }
   return usersCache.users;
 }
@@ -109,7 +110,8 @@ const failures = new Map();
 let globalFailures = [];
 let globalLockUntil = 0;
 function checkThrottle(ip, remote) {
-  if (remote && globalLockUntil > Date.now()) {
+  // A pausa geral só vale para endereços que já erraram: quem acerta a senha de primeira continua entrando.
+  if (remote && globalLockUntil > Date.now() && failures.has(ip)) {
     throw Object.assign(new Error('Muitas tentativas de login. Acesso remoto pausado por alguns minutos.'), { status: 429 });
   }
   const f = failures.get(ip);
@@ -122,9 +124,10 @@ function registerFailure(ip) {
   const now = Date.now();
   globalFailures = globalFailures.filter(t => t > now - 600_000).concat(now);
   if (globalFailures.length > 30) { globalLockUntil = now + 600_000; globalFailures = []; }
-  const f = failures.get(ip) || { count: 0, until: 0 };
+  const f = failures.get(ip) || { count: 0, until: 0, locks: 0 };
   f.count += 1;
-  if (f.count >= 5) { f.until = Date.now() + 60_000; f.count = 0; }
+  // 5 erros: bloqueio de 1 min, que dobra a cada nova rodada (até 1 h) enquanto o endereço não acertar a senha.
+  if (f.count >= 5) { f.until = Date.now() + Math.min(60_000 * 2 ** (f.locks || 0), 3_600_000); f.locks = (f.locks || 0) + 1; f.count = 0; }
   failures.set(ip, f);
 }
 
@@ -161,6 +164,7 @@ export function authenticate(token) {
   if (!session || session.expires < Date.now()) return null;
   const user = loadUsers().find(u => u.username === session.username);
   if (!user || fingerprint(user) !== session.fp) {
+    if (usersCache.failed) return null;
     delete sessions[hashToken(token)];
     persist();
     return null;

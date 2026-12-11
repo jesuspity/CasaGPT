@@ -375,3 +375,8 @@ CasaGPT/
 ├── start.command / start.bat
 └── package.json
 ```
+
+## Saúde dos modelos (v5.0)
+
+- Cada conversa registra se o modelo respondeu. Modelos com falha permanente (removidos pelo provedor, sem saldo, que só funcionam por outra API ou com chave inválida) somem do seletor por 24 horas; os que bateram no limite de uso aparecem como **instável**; os que responderam ganham ✓.
+- No seletor: **Ocultar modelos com falha** (ligado por padrão) e, para o administrador, **Testar todos os modelos…**, que confere todos de uma vez (leva alguns minutos e usa um pouco da cota grátis dos provedores).

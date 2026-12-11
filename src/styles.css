@@ -969,3 +969,9 @@ a.icon-button { text-decoration: none; }
 .filter-count { width: 100%; font-size: 11px; color: var(--muted); } .filter-count button { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 11px; }
 .tier-badge { font-style: normal; font-size: 9.5px; padding: 1px 5px; border-radius: 6px; margin-left: 4px; background: rgba(255,255,255,.08); color: var(--muted); vertical-align: 1px; }
 .tier-badge.top { background: rgba(160,120,255,.2); color: #c6b3ff; } .tier-badge.fast { background: rgba(80,200,140,.16); color: #7fdcae; } .tier-badge.local { background: rgba(255,190,80,.18); color: #f0c070; }
+.tier-badge.broken { background: rgba(239,100,100,.2); color: #f19a9a; } .tier-badge.limited { background: rgba(240,180,80,.16); color: #e9bf7a; } .tier-badge.okay { background: rgba(80,200,140,.12); color: #7fdcae; }
+.hide-broken { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.model-menu-footer:disabled { opacity: .7; cursor: default; }
+.model-option-main span.model-title { display: flex !important; flex-direction: row; align-items: center; gap: 3px; min-width: 0; }
+.model-option-main span.model-title strong { flex: 0 1 auto; min-width: 0; }
+.model-option-main span.model-title .tier-badge { flex: none; margin-left: 2px; }

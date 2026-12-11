@@ -246,7 +246,7 @@ export async function runTool(name, args = {}, ctx) {
   }
 }
 
-export const AGENT_PROMPT = `MODO AGENTE ATIVO. Você trabalha numa pasta de trabalho exclusiva desta conversa e tem ferramentas para listar, ler, criar, editar, mover e apagar arquivos, procurar texto, executar comandos no terminal (sandbox), criar documentos Word/Excel/PowerPoint/PDF/LibreOffice e baixar arquivos da internet.
+export const AGENT_PROMPT = `MODO AGENTE ATIVO. Você trabalha numa pasta de trabalho exclusiva desta conversa e tem ferramentas para listar, ler, criar, editar, mover e apagar arquivos, procurar texto, executar comandos no terminal (sandbox), criar documentos Word/Excel/PowerPoint/PDF/LibreOffice e baixar arquivos da internet. No terminal, links simbólicos e hard links são bloqueados: use "npm install --no-bin-links" e "python3 -m venv --copies".
 Como trabalhar:
 - Use as ferramentas para realmente fazer a tarefa; não apenas descreva o que faria. Antes de alterar um arquivo existente, leia-o.
 - Arquivos que o usuário anexar já estão na pasta de trabalho (veja com list_files).

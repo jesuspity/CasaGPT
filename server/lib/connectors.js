@@ -129,6 +129,7 @@ function testStdio(c) {
     let buffer = ''; let stderr = ''; let done = false;
     const finish = (error, value) => { if (done) return; done = true; clearTimeout(timer); child.kill('SIGTERM'); error ? reject(error) : resolve(value); };
     const timer = setTimeout(() => finish(fail('Sem resposta em 60 s (na primeira vez o npx pode baixar o servidor; tente de novo).')), 60000);
+    child.stdin.on('error', () => { /* o servidor saiu: tratado no evento exit */ });
     const send = m => child.stdin.write(`${JSON.stringify(m)}\n`);
     child.on('error', e => finish(fail(`Não consegui iniciar "${c.command}": ${e.message}`)));
     child.on('exit', code => finish(fail(`O servidor encerrou (código ${code}). ${stderr.trim().slice(-300)}`)));

@@ -42,7 +42,14 @@ function isPrivateAddress(address) {
     const [a, b] = address.split('.').map(Number);
     return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
   }
-  const v6 = address.toLowerCase();
+  const v6 = address.toLowerCase().replace(/^\[|\]$/g, '');
+  // Endereços IPv6 que embutem um IPv4 (::ffff:7f00:1, ::ffff:127.0.0.1, ::7f00:1…): confere o IPv4 de dentro.
+  const mapped = /^::(?:ffff:)?(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(v6);
+  if (mapped) {
+    const v4 = mapped[1] || [parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255, parseInt(mapped[3], 16) >> 8, parseInt(mapped[3], 16) & 255].join('.');
+    return isPrivateAddress(v4);
+  }
+  if (v6.startsWith('::') || v6.startsWith('64:ff9b') || v6.startsWith('2002:')) return true;
   return v6 === '::1' || v6 === '::' || v6.startsWith('fc') || v6.startsWith('fd') || v6.startsWith('fe80') || v6.startsWith('::ffff:127.') || v6.startsWith('::ffff:10.') || v6.startsWith('::ffff:192.168.');
 }
 
@@ -242,7 +249,9 @@ export async function readUrl(raw, { signal, start = 0 } = {}) {
   if (!response.ok) throw new Error(`A página respondeu HTTP ${response.status}.`);
   const type = (response.headers.get('content-type') || '').toLowerCase();
   const buffer = await readBody(response, MAX_PAGE_BYTES);
-  const fileName = decodeURIComponent(path.basename(url.pathname) || 'arquivo');
+  const baseName = path.basename(url.pathname) || 'arquivo';
+  let fileName = baseName;
+  try { fileName = decodeURIComponent(baseName); } catch { /* nome com % solto: usa como está */ }
   const docExt = (DOC_TYPES.find(([re]) => re.test(type)) || [])[1] || (/\.(pdf|docx?|xlsx?|pptx|odt|ods|odp|rtf|epub)$/i.exec(fileName)?.[0] ?? '');
   let title = '';
   let text = '';

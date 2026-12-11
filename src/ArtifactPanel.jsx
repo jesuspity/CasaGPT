@@ -55,7 +55,9 @@ export default function ArtifactPanel({ artifacts, activeId, live, sending, onSe
   const codeRef = useRef(null);
 
   useEffect(() => { setIndex(null); setEditing(false); }, [artifact?.id, artifact?.versions.length]);
-  useEffect(() => { if (live) { setView('code'); setEditing(false); } }, [live]);
+  // Só reage quando começa (ou termina) a escrita do artefato aberto, não a cada trecho recebido.
+  const liveHere = Boolean(live && artifact && live.id === artifact.id);
+  useEffect(() => { if (liveHere) { setView('code'); setEditing(false); } else setView('preview'); }, [liveHere]);
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape' && full) setFull(false); };
     window.addEventListener('keydown', onKey);

@@ -81,7 +81,7 @@ const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notif
   }
 
   // O App chama ao enviar: para o ditado e devolve o trecho ainda não confirmado.
-  useImperativeHandle(ref, () => ({ stopAndFlush: () => stopAll(true), active: () => state !== 'idle', start: () => { if (state === 'idle' && Recognition && !serverPreferred()) startRecognition(); } }));
+  useImperativeHandle(ref, () => ({ stopAndFlush: () => stopAll(true), active: () => state !== 'idle', canListen: () => Boolean(Recognition) && !serverPreferred(), start: () => { if (state === 'idle' && Recognition && !serverPreferred()) startRecognition(); } }));
 
   useEffect(() => { if (disabled && state === 'listening') stopAll(false); }, [disabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -145,8 +145,10 @@ const VoiceButton = forwardRef(function VoiceButton({ onAppend, onInterim, notif
       setInterim(interim);
     };
     rec.onerror = event => {
-      failed = true;
       const error = event.error;
+      // Na conversa por voz, silêncio longo não encerra: o reconhecimento recomeça sozinho.
+      if (error === 'no-speech' && onSilenceRef.current) return;
+      failed = true;
       if (error === 'aborted') return;
       if (error === 'no-speech') { notify('Não ouvi nada. Clique no microfone e fale de novo.'); return; }
       if (error === 'not-allowed') { notify('Permita o uso do microfone no navegador para ditar.'); return; }

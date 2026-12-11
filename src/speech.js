@@ -108,8 +108,10 @@ async function speakNeural(text, { onEnd, rate, onFallback }) {
   const fetchPart = part => apiBlob('/tts', { json: { text: part } }).then(blob => URL.createObjectURL(blob));
   const queue = parts.map((part, i) => (i < 2 ? fetchPart(part) : null)); // pede 2 na frente para não haver pausas
   const urlOf = i => { if (!queue[i]) queue[i] = fetchPart(parts[i]); return queue[i]; };
+  // Ao ser interrompida, libera os áudios já baixados.
+  const release = () => queue.forEach(p => p?.then(URL.revokeObjectURL, () => {}));
   for (let i = 0; i < parts.length; i += 1) {
-    if (mine !== token) return;
+    if (mine !== token) { release(); return; }
     let url;
     try { url = await urlOf(i); } catch (error) {
       if (mine !== token) return;
@@ -117,7 +119,7 @@ async function speakNeural(text, { onEnd, rate, onFallback }) {
       return;
     }
     if (i + 2 < parts.length) urlOf(i + 2).catch(() => {});
-    if (mine !== token) { URL.revokeObjectURL(url); return; }
+    if (mine !== token) { URL.revokeObjectURL(url); release(); return; }
     const finished = await new Promise(resolve => {
       const audio = new Audio(url);
       audio.playbackRate = rate;
@@ -127,8 +129,9 @@ async function speakNeural(text, { onEnd, rate, onFallback }) {
       audio.play().catch(() => resolve(false));
     });
     URL.revokeObjectURL(url);
-    if (mine !== token) return;
-    if (!finished) { currentAudio = null; onEnd?.(false); return; }
+    queue[i] = null;
+    if (mine !== token) { release(); return; }
+    if (!finished) { release(); currentAudio = null; onEnd?.(false); return; }
   }
   currentAudio = null;
   if (mine === token) onEnd?.(true);

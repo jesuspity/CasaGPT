@@ -60,6 +60,7 @@ function run(args, { input, signal, timeout = 30000 } = {}) {
       signal?.removeEventListener('abort', onAbort);
       resolve({ code, stdout, stderr });
     });
+    child.stdin.on('error', () => { /* o Codex saiu antes de ler: o código de saída já informa a falha */ });
     if (input !== undefined) child.stdin.end(input); else child.stdin.end();
   });
 }
@@ -139,6 +140,8 @@ export function startLogin({ method = 'device' } = {}) {
   const timer = setTimeout(() => child.kill('SIGTERM'), 15 * 60 * 1000);
   child.on('close', code => {
     clearTimeout(timer);
+    // Um login cancelado que termina depois de outro ter começado não mexe no estado do novo.
+    if (child.cancelled || loginProcess !== child) return;
     loginProcess = null;
     statusCache = { at: 0, value: null };
     modelsCache = { at: 0, value: null };
@@ -251,6 +254,9 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
   const workDir = agent ? agent.root : WORK_DIR;
   const steps = [];
 
+  const script = codexScript();
+  if (!script) throw new Error('ChatGPT: o Codex não está instalado. Rode "npm install" na pasta do Casa GPT.');
+  if (signal?.aborted) throw Object.assign(new Error('Interrompido'), { name: 'AbortError' });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'casagpt-img-'));
   const images = writeImages(messages, tmp);
   const conn = codexConnectorArgs(connectors);
@@ -276,11 +282,11 @@ export async function streamChatGPT({ model, messages, signal, onEvent, reasonin
     '-C', workDir, '-'
   ];
 
-  const script = codexScript();
   const isJs = script.endsWith('.js');
   const child = spawn(isJs ? process.execPath : script, isJs ? [script, ...args] : args, {
     cwd: workDir, env: { ...codexEnv(), ...conn.env }, stdio: ['pipe', 'pipe', 'pipe']
   });
+  child.stdin.on('error', () => { /* idem: a saída antecipada já é tratada pelo código de saída */ });
   const onAbort = () => child.kill('SIGTERM');
   signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => child.kill('SIGTERM'), agent ? TIMEOUT_MS * 4 : TIMEOUT_MS);

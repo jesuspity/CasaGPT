@@ -1,5 +1,17 @@
 # Histórico de versões
 
+## 5.0.0 — versão final: saúde dos modelos e revisão geral
+
+**Modelos que não funcionam**
+- **Saúde dos modelos**: o Casa GPT anota se cada modelo respondeu ou falhou (automaticamente, a cada conversa). Falhas permanentes (modelo removido pelo provedor, sem saldo, só disponível por outra API, chave inválida) escondem o modelo do seletor por 24 horas; limites de uso e lentidão só ganham o selo "instável". Modelos que responderam ganham ✓.
+- Seletor: opção "Ocultar modelos com falha" (ligada por padrão) e botão **Testar todos os modelos…** (administrador), que manda uma mensagem curta a cada modelo e atualiza os selos. O ChatGPT não entra no teste (já foi conferido: os 8 modelos respondem).
+
+**Correções da revisão geral**
+- Servidor: não cai mais quando o Codex encerra antes de ler a mensagem; fechar a aba durante a leitura de anexos interrompe a geração; erros depois do início da resposta aparecem na conversa em vez de sumirem; cancelar e refazer o login do ChatGPT, ou desligar e religar o acesso remoto depressa, não deixa mais processos órfãos; envios simultâneos de arquivos a um projeto não se perdem; uma falha passageira ao ler o users.json (sincronização do Drive) não desconecta mais todo mundo; páginas com "%" no endereço passam a ser lidas.
+- Segurança: a leitura de páginas pelo modelo bloqueia endereços IPv6 que escondem um IPv4 local (ex.: `[::ffff:127.0.0.1]`); o terminal do Modo Agente não cria mais links (que poderiam apontar para fora da pasta) e encerra processos deixados em segundo plano; anexos que não são imagem ou PDF são baixados, nunca abertos como página; imagens externas com endereço suspeito só aparecem com um clique; importação de skills por .zip limita o tamanho descompactado; o bloqueio por senhas erradas agora é por endereço e crescente, e não impede quem acerta a senha.
+- Interface: editar um conector sem redigitar o segredo não o apaga mais; a conversa por voz não para sozinha depois de um silêncio ou de uma falha na voz, e avisa quando o navegador não reconhece fala; Enter duas vezes não cria duas conversas; editar uma mensagem antiga não leva junto os anexos e o rascunho da caixa de texto; abrir um assistente durante uma resposta não altera a conversa atual; o painel de artefatos não volta para "Código" a cada trecho recebido; os indicadores "Aguardando…" das Configurações não travam mais; o botão Enviar funciona com o ditado em andamento.
+- Testes: 70 no total.
+
 ## 4.3.1 — voz mais natural
 
 - **Voz neural opcional** (Configurações → Geral → Voz neural): síntese de fala por provedor com `/audio/speech` (OpenAI `gpt-4o-mini-tts`, que aceita tom e português do Brasil, ou `tts-1`). A fala é pedida por frases, com pré-carregamento, sem pausas entre elas; se o provedor falhar, volta sozinho para a voz do navegador.

@@ -29,6 +29,9 @@ function profile(root, { network }) {
   (subpath ${quote(root)})
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
   (regex #"^/dev/(tty|fd/|ttys)"))
+; Sem links: um link criado na pasta poderia apontar para fora dela (dados de outros usuários, senhas).
+(deny file-write-create (vnode-type SYMLINK))
+(deny file-link)
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/root") (subpath ${quote(userTemp)}))
 (allow file-read* ${allowReadHome.map(p => `(subpath ${quote(p)})`).join(' ')})
 (allow file-read-metadata)
@@ -96,6 +99,8 @@ export function runSandboxed(root, command, { timeout = 120, network = true, cwd
     child.stderr.on('data', collect('err'));
     child.on('close', code => {
       clearTimeout(timer);
+      // Encerra também processos deixados em segundo plano pelo comando.
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { /* já terminaram */ }
       signal?.removeEventListener('abort', onAbort);
       const cut = s => (s.length > MAX_OUTPUT ? `[… ${s.length - MAX_OUTPUT} caracteres iniciais omitidos]\n${s.slice(-MAX_OUTPUT)}` : s);
       resolve({ code, stdout: cut(stdout), stderr: cut(stderr), timedOut, ms: Date.now() - started });

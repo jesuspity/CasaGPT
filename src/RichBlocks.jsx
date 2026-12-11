@@ -371,8 +371,21 @@ export function ImageView({ src, alt = '', title, chatId }) {
   const resolved = resolveImageSrc(src, chatId);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const [allowed, setAllowed] = useState(false);
   useEffect(() => setFailed(false), [resolved]);
   const external = /^https?:\/\//i.test(String(src || '')) ? src : null;
+  // Imagem externa com endereço "carregado" (parâmetros, caminho longo, sem extensão de imagem) só abre com um clique:
+  // um texto malicioso lido na web poderia pedir ao modelo uma imagem cujo endereço leva dados da conversa.
+  const suspicious = external && !allowed && (/[?#]/.test(external) || external.length > 160 || !/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(external));
+  if (suspicious && resolved) {
+    let host = '';
+    try { host = new URL(external).hostname; } catch { /* ignore */ }
+    return (
+      <span className="image-fallback">
+        <ImageIcon size={14} /> {alt || 'Imagem externa'} ({host}) · <button type="button" className="link-button" onClick={() => setAllowed(true)}>mostrar</button>
+      </span>
+    );
+  }
   if (!resolved || failed) {
     return (
       <span className="image-fallback">

@@ -13,6 +13,7 @@ import { sanitizeEdits, userEditNotes } from '../src/artifacts.js';
 import { runResearch } from './lib/research.js';
 import { generateImage, imageConfig } from './lib/images.js';
 import { usageReport } from './lib/usage.js';
+import { healthMap, recordHealth, startTest, testJob } from './lib/health.js';
 import { synthesize, ttsConfig } from './lib/tts.js';
 import { INTERNAL_SECRET, listSchedules, createSchedule, updateSchedule, deleteSchedule, runNow, startScheduler } from './lib/schedules.js';
 import { listConnectors, createConnector, updateConnector, deleteConnector, testConnector, enabledConnectors, CONNECTOR_PRESETS } from './lib/connectors.js';
@@ -104,7 +105,7 @@ app.post('/api/auth/login', (req, res) => {
 app.use('/api', (req, res, next) => {
   // O agendador chama a própria API pelo endereço local, com um segredo que só existe neste processo.
   const internal = req.headers['x-casa-internal'];
-  if (internal && internal.length === INTERNAL_SECRET.length && crypto.timingSafeEqual(Buffer.from(String(internal)), Buffer.from(INTERNAL_SECRET)) && req.socket.remoteAddress?.endsWith('127.0.0.1')) {
+  if (typeof internal === 'string' && Buffer.byteLength(internal) === Buffer.byteLength(INTERNAL_SECRET) && !req.headers['cf-connecting-ip'] && crypto.timingSafeEqual(Buffer.from(String(internal)), Buffer.from(INTERNAL_SECRET)) && req.socket.remoteAddress?.endsWith('127.0.0.1')) {
     const found = loadUsers().find(u => u.username === req.headers['x-casa-user']);
     if (found) { req.user = publicUser(found); return next(); }
   }
@@ -258,7 +259,13 @@ const CODE_MODE_PROMPT = `MODO PROGRAMADOR ATIVO. Atue como engenheiro de softwa
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(error => {
   console.error(error);
   if (!res.headersSent) res.status(error.status || 500).json({ error: error.message || 'Erro interno.' });
-  else res.end();
+  else {
+    // Fluxo de eventos já aberto: avisa a interface em vez de encerrar mudo.
+    if (String(res.getHeader('Content-Type') || '').startsWith('text/event-stream') && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ type: 'done', message: { id: `err-${Date.now()}`, role: 'assistant', text: '', error: error.message || 'Erro interno.', createdAt: Date.now() } })}\n\n`);
+    }
+    res.end();
+  }
 });
 
 // Login da conta do ChatGPT (via Codex oficial), só para administradores.
@@ -292,8 +299,13 @@ function makeTitle(text, files) {
 app.get('/api/status', wrap(async (req, res) => {
   const { models, providers } = await listAllModels({ force: req.query.force === '1' });
   const settings = getSettings();
-  res.json({ version: VERSION, builtinOrigins: BUILTIN_ORIGINS, models, providers, defaultModel: settings.defaultModel, favorites: settings.favorites || [] });
+  const health = healthMap();
+  res.json({ version: VERSION, builtinOrigins: BUILTIN_ORIGINS, models: models.map(m => (health[m.key] ? { ...m, health: health[m.key] } : m)), providers, defaultModel: settings.defaultModel, favorites: settings.favorites || [] });
 }));
+
+// Teste de todos os modelos (exceto ChatGPT) em segundo plano; o resultado entra no registro de saúde.
+app.post('/api/models/test', requireAdmin, wrap(async (_req, res) => { const { models } = await listAllModels({}); res.json(startTest(models)); }));
+app.get('/api/models/test', (_req, res) => res.json(testJob() || { running: false }));
 
 app.get('/api/settings', requireAdmin, (_req, res) => res.json(publicSettings()));
 
@@ -493,6 +505,11 @@ app.get('/api/chats/:id/files/:stored', (req, res) => {
   if (!ownChat(req)) return res.status(404).end();
   const file = uploadPath(req.params.id, req.params.stored);
   if (!file || !fs.existsSync(file)) return res.status(404).end();
+  // Anexos nunca rodam como página do Casa GPT: imagens e PDF abrem; o resto (HTML, SVG…) vira download.
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const ext = path.extname(file).toLowerCase();
+  if (!['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf'].includes(ext)) res.setHeader('Content-Disposition', 'attachment');
+  if (ext !== '.pdf') res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
   res.sendFile(file);
 });
 
@@ -669,6 +686,11 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
   const send = payload => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(payload)}\n\n`); };
+  // Criados já aqui para que fechar a aba durante o OCR também interrompa a geração.
+  const controller = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) controller.abort(); });
+  const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15000);
+  res.on('close', () => clearInterval(heartbeat));
 
   if (connectorsWanted && provider.type !== 'chatgpt') send({ type: 'connectors', unsupported: true });
   const agentMode = chat.mode === 'agent';
@@ -685,6 +707,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
     send({ type: 'status', status: '' });
   }
   chat.model = req.body.model;
+  if (controller.signal.aborted && !regenerate) { saveChat(chat); return res.end(); }
   saveChat(chat);
   send({ type: 'chat', chat: { id: chat.id, title: chat.title, mode: chat.mode, messages: chat.messages } });
 
@@ -718,10 +741,6 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
     return [...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []), ...historyMessages];
   };
   const messages = buildMessages(webTools);
-
-  const controller = new AbortController();
-  res.on('close', () => { if (!res.writableFinished) controller.abort(); });
-  const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15000);
 
   const assistant = { id: newId('m'), role: 'assistant', text: '', reasoning: '', model: modelID, providerID, providerName: provider.name, ...(effort ? { effort } : {}), ...(web ? { web: true } : {}), createdAt: Date.now() };
   const started = Date.now();
@@ -790,6 +809,7 @@ app.post('/api/chats/:id/messages', uploadFiles, wrap(async (req, res) => {
   } finally {
     clearInterval(heartbeat);
   }
+  if (!assistant.stopped && !/^\/imagem/i.test(text)) { try { recordHealth(`${providerID}::${modelID}`, assistant.error || ''); } catch { /* registro é só informativo */ } }
   assistant.steps?.forEach(step => { if (step.status === 'running') step.status = 'stopped'; });
   assistant.text = assistant.text.trim();
   assistant.durationMs = Date.now() - started;

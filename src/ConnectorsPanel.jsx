@@ -18,7 +18,9 @@ function Editor({ draft, presets, onCancel, onSaved, notify }) {
   async function save() {
     setBusy(true);
     try {
-      const json = { name: form.name, type: form.type, enabled: form.enabled, command: form.command, args: form.args, url: form.url, env: form.env, ...(form.token ? { token: form.token } : {}) };
+      const json = { name: form.name, type: form.type, enabled: form.enabled, command: form.command, args: form.args, url: form.url,
+        // Campo de segredo deixado em branco ao editar = manter o valor salvo.
+        env: Object.fromEntries(Object.entries(form.env || {}).map(([k, v]) => [k, form.id && !v && form.envSet?.[k] ? '__keep__' : v])), ...(form.token ? { token: form.token } : {}) };
       if (form.id) await api(`/connectors/${form.id}`, { method: 'PUT', json });
       else await api('/connectors', { method: 'POST', json });
       onSaved();

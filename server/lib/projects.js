@@ -83,7 +83,9 @@ export async function addProjectFiles(owner, id, files, { onStatus } = {}) {
   const current = parse(db.prepare('SELECT files FROM projects WHERE id = ?').get(id).files, []);
   if (current.length + files.length > MAX_PROJECT_FILES) throw fail(`Um projeto aceita até ${MAX_PROJECT_FILES} arquivos de referência.`);
   const added = await processUploads(id, files, { onStatus });
-  db.prepare('UPDATE projects SET files = ?, updated_at = ? WHERE id = ?').run(JSON.stringify([...current, ...added]), Date.now(), id);
+  // Relê depois do OCR (que pode demorar): outro envio pode ter acrescentado arquivos nesse meio-tempo.
+  const latest = parse(db.prepare('SELECT files FROM projects WHERE id = ?').get(id)?.files, []);
+  db.prepare('UPDATE projects SET files = ?, updated_at = ? WHERE id = ?').run(JSON.stringify([...latest, ...added].slice(0, MAX_PROJECT_FILES)), Date.now(), id);
   return getProject(owner, id);
 }
 

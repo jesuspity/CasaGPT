@@ -13,14 +13,16 @@ import SchedulesPanel from './SchedulesPanel.jsx';
 function ChatGPTAccount() {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
-  const load = useCallback((force = false) => api(`/chatgpt${force ? '?force=1' : ''}`).then(setInfo).catch(e => setError(e.message)), []);
+  const [tick, setTick] = useState(0);
+  // A cada tentativa (mesmo com erro) o contador muda, para a espera nunca travar.
+  const load = useCallback((force = false) => api(`/chatgpt${force ? '?force=1' : ''}`).then(setInfo).catch(e => setError(e.message)).finally(() => setTick(t => t + 1)), []);
   useEffect(() => { load(); }, [load]);
   const waiting = info?.login?.status === 'starting' || info?.login?.status === 'waiting';
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => load(info?.login?.status === 'waiting'), 2500);
     return () => clearTimeout(timer);
-  }, [info, waiting, load]);
+  }, [info, tick, waiting, load]);
 
   async function start(method = 'device') {
     setError('');
@@ -33,8 +35,8 @@ function ChatGPTAccount() {
     </button>
   );
   async function cancel() {
-    const { login } = await api('/chatgpt/cancel', { method: 'POST' });
-    setInfo(prev => ({ ...prev, login }));
+    try { const { login } = await api('/chatgpt/cancel', { method: 'POST' }); setInfo(prev => ({ ...prev, login })); }
+    catch (e) { setError(e.message); }
   }
 
   if (!info) return <div className="chatgpt-account"><LoaderCircle size={14} className="spin" /> Verificando a conta…{error && ` ${error}`}</div>;
@@ -195,14 +197,15 @@ function RemoteAccess({ notify }) {
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => api('/remote').then(setState).catch(error => notify(error.message)), [notify]);
+  const [tick, setTick] = useState(0);
+  const load = useCallback(() => api('/remote').then(setState).catch(error => notify(error.message)).finally(() => setTick(t => t + 1)), [notify]);
   useEffect(() => { load(); }, [load]);
   // Enquanto o túnel conecta, atualiza a cada 2 s.
   useEffect(() => {
     if (state?.status !== 'starting') return;
     const timer = setTimeout(load, 2000);
     return () => clearTimeout(timer);
-  }, [state, load]);
+  }, [state, tick, load]);
 
   async function toggle(enabled) {
     if (enabled && !window.confirm('O Casa GPT ficará acessível pela internet, protegido pelo login. Confirme que trocou as senhas padrão no users.json. Ativar?')) return;

@@ -37,7 +37,7 @@ function ModeSwitch({ mode, onChange, allowAgent, disabled }) {
 export default function Composer({
   draft, setDraft, attachments, setAttachments, addFiles, dragging, mode, onMode, user, sending, status,
   selectedModel, onSelectModel, favorites, onToggleFavorite, onRefresh, onOpenSettings, currentModel, currentEffort, onEffort,
-  webOn, onToggleWeb, researchOn, onToggleResearch, connectorsAvailable, connectorsOn, onToggleConnectors, skills = [], dictationInterim, setDictationInterim, voiceRef, voiceChat, onVoiceSend, speakOn, onToggleSpeak, speaking, onToggleVoiceChat, notify, onSend, onStop, textareaRef
+  webOn, onToggleWeb, researchOn, onToggleResearch, connectorsAvailable, canTestModels, connectorsOn, onToggleConnectors, skills = [], dictationInterim, setDictationInterim, voiceRef, voiceChat, onVoiceSend, speakOn, onToggleSpeak, speaking, onToggleVoiceChat, notify, onSend, onStop, textareaRef
 }) {
   const fileInputRef = useRef(null);
   // Menu de skills: aparece quando a mensagem é só "/" ou "/pedaço-do-nome".
@@ -107,7 +107,7 @@ export default function Composer({
             <button className="composer-tool" onClick={() => fileInputRef.current?.click()} disabled={attachments.length >= MAX_FILES || sending} title={`Anexar até ${MAX_FILES} arquivos: ${ACCEPT_HINT}`}><Paperclip size={17} /><span>Anexar</span></button>
             <ModeSwitch mode={mode} onChange={onMode} allowAgent={user.agent} disabled={sending} />
             <span className="composer-divider" />
-            <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={onSelectModel} favorites={favorites}
+            <ModelPicker variant="composer" status={status} selected={selectedModel} onSelect={onSelectModel} favorites={favorites} canTest={canTestModels}
               onToggleFavorite={onToggleFavorite} onRefresh={onRefresh} onOpenSettings={onOpenSettings} />
             <EffortPicker model={currentModel} value={currentEffort} onChange={onEffort} disabled={sending} />
             <button className={`web-toggle ${webOn ? 'on' : ''}`} disabled={sending} aria-pressed={webOn} onClick={onToggleWeb}
@@ -145,7 +145,7 @@ export default function Composer({
               onAppend={text => setDraft(current => joinDictation(current, text))} onInterim={setDictationInterim} />
             {sending
               ? <button className="send-button stop-button" onClick={onStop} title="Interromper resposta"><Square size={14} fill="currentColor" /></button>
-              : <button className="send-button" onClick={() => onSend()} disabled={!selectedModel || (!draft.trim() && !attachments.length)} title="Enviar"><ArrowUp size={18} /></button>}
+              : <button className="send-button" onClick={() => onSend()} disabled={!selectedModel || (!draft.trim() && !dictationInterim && !attachments.length)} title="Enviar"><ArrowUp size={18} /></button>}
           </div>
         </div>
       </div>

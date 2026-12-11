@@ -111,6 +111,7 @@ export default function App() {
   const textareaRef = useRef(null);
   const scrollRef = useRef(null);
   const abortRef = useRef(null);
+  const sendingRef = useRef(false);
   const stickToBottom = useRef(true);
   const toastTimer = useRef(null);
 
@@ -201,6 +202,7 @@ export default function App() {
     abortRef.current?.abort();
     setChats([]); setProjects([]); setTags([]); setView(EMPTY_VIEW); setQuery('');
     setActiveId(null); setActiveMeta(null); setMessages([]); setDraft(''); setAttachments([]);
+    setArtifactEdits({}); setArtifactId(null); stopSpeaking(); setVoiceChat(false);
     setSettingsOpen(false); setPersonalizeOpen(false); setAccountOpen(false); setProjectModal(null); setPaletteOpen(false);
   }
 
@@ -280,9 +282,14 @@ export default function App() {
       voiceRef.current?.stopAndFlush?.();
       notify('Conversa por voz desligada.');
     } else {
+      stopSpeaking();
+      if (voiceRef.current?.canListen && !voiceRef.current.canListen()) {
+        notify('Este navegador não reconhece fala contínua. Use o Chrome, o Edge ou o Safari para conversar por voz.');
+        return;
+      }
       setVoiceChat(true);
       notify('Conversa por voz ligada: fale e faça uma pausa para enviar. Desligue o botão para parar.');
-      voiceRef.current?.start?.();
+      if (!sendingRef.current) voiceRef.current?.start?.();
     }
   }
 
@@ -294,14 +301,14 @@ export default function App() {
   }
 
   function startAssistantChat(assistant) {
-    newChat();
+    if (newChat() === false) return;
     setActiveMeta(m => ({ ...(m || { title: '', projectId: '' }), assistantId: assistant.id }));
     if (assistant.model && modelInfo(assistant.model)) setSelectedModel(assistant.model);
     notify(`Assistente: ${assistant.name}`);
   }
 
   function newChat(forProject) {
-    if (sending) { notify('Aguarde a resposta atual terminar (ou interrompa).'); return; }
+    if (sending) { notify('Aguarde a resposta atual terminar (ou interrompa).'); return false; }
     setActiveId(null);
     setActiveMeta({ title: '', projectId: typeof forProject === 'string' ? forProject : '', assistantId: '' });
     setMessages([]);
@@ -411,9 +418,10 @@ export default function App() {
       if (made.length) setArtifactId(made[made.length - 1].id);
     }
     abortRef.current = null;
+    sendingRef.current = false;
     setStreaming(null);
     if ((speakOnRef.current || voiceChatRef.current) && finalMessage?.text && !finalMessage.error) {
-      speak(finalMessage.text, { onFallback: m => notify(`Voz neural indisponível (${m}); usei a voz do navegador.`), onEnd: ok => { if (ok && voiceChatRef.current) voiceRef.current?.start?.(); } });
+      speak(finalMessage.text, { onFallback: m => notify(`Voz neural indisponível (${m}); usei a voz do navegador.`), onEnd: () => { if (voiceChatRef.current) voiceRef.current?.start?.(); } });
     } else if (voiceChatRef.current) voiceRef.current?.start?.();
     setFilesVersion(v => v + 1);
     refreshChats();
@@ -422,13 +430,17 @@ export default function App() {
 
   sendRef.current = (...a) => sendMessage(...a);
 
-  async function sendMessage(textOverride) {
+  async function sendMessage(textOverride, { includeComposer = true } = {}) {
+    if (sendingRef.current) return;
     stopSpeaking();
     // Se o ditado estiver ligado, para e inclui o trecho que ainda estava sendo reconhecido.
     const spoken = textOverride === undefined ? voiceRef.current?.stopAndFlush?.() || '' : '';
     const text = (textOverride ?? joinDictation(draft, spoken)).trim();
-    if ((!text && !attachments.length) || sending) return;
-    if (!selectedModel) { openSettings(); notify('Selecione um modelo ou ative um provedor.'); return; }
+    const files = includeComposer ? attachments : [];
+    const relisten = () => { if (voiceChatRef.current) voiceRef.current?.start?.(); };
+    if (!text && !files.length) { relisten(); return; }
+    if (!selectedModel) { openSettings(); notify('Selecione um modelo ou ative um provedor.'); relisten(); return; }
+    sendingRef.current = true;
     let chatId = activeId;
     if (!chatId) {
       try {
@@ -436,7 +448,7 @@ export default function App() {
         chatId = chat.id;
         setActiveId(chatId);
         setActiveMeta({ title: chat.title, projectId: chat.projectId || '', assistantId: chat.assistantId || '' });
-      } catch (error) { notify(error.message); return; }
+      } catch (error) { notify(error.message); sendingRef.current = false; relisten(); return; }
     }
     const form = new FormData();
     form.append('text', text);
@@ -447,16 +459,16 @@ export default function App() {
     if (researchOn && mode !== 'agent') form.append('research', '1');
     if (connectorsOn && connectorCount) form.append('connectors', '1');
     if (researchOn) setResearchOn(false);
-    attachments.forEach(file => form.append('files', file));
-    setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: attachments.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
-    setDraft('');
-    setAttachments([]);
+    files.forEach(file => form.append('files', file));
+    setMessages(prev => [...prev, { id: `local-${Date.now()}`, role: 'user', text, files: files.map(f => ({ name: f.name, mime: f.type, size: f.size })), createdAt: Date.now() }]);
+    if (includeComposer) { setDraft(''); setAttachments([]); }
     await runStream(chatId, form);
   }
 
   // Refaz a última resposta (com o modelo escolhido, se informado); a anterior fica guardada como outra versão.
   async function regenerate(modelKey) {
-    if (sending || !activeId) return;
+    if (sendingRef.current || !activeId) return;
+    sendingRef.current = true;
     const key = typeof modelKey === 'string' ? modelKey : selectedModel;
     if (key !== selectedModel) setSelectedModel(key);
     const effort = modelInfo(key)?.effort?.levels?.includes(efforts[key]) ? efforts[key] : '';
@@ -481,7 +493,7 @@ export default function App() {
       const { chat } = await api(`/chats/${activeId}/truncate`, { method: 'POST', json: { messageId: message.id } });
       setMessages(chat.messages);
       setEditing(null);
-      await sendMessage(text);
+      await sendMessage(text, { includeComposer: false });
     } catch (error) {
       notify(error.message);
     }
@@ -528,7 +540,7 @@ export default function App() {
       if (!window.confirm('Excluir esta conversa e seus anexos permanentemente?')) return undefined;
       try {
         await api(`/chats/${chat.id}`, { method: 'DELETE' });
-        if (activeId === chat.id) { setActiveId(null); setActiveMeta(null); setMessages([]); }
+        if (activeId === chat.id) { setActiveId(null); setActiveMeta(null); setMessages([]); setArtifactEdits({}); setArtifactId(null); }
         await Promise.all([refreshChats(), refreshProjects()]);
       } catch (error) { notify(error.message); }
     }
@@ -604,7 +616,7 @@ export default function App() {
           <div className="topbar-left">
             <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Abrir menu"><Menu size={19} /></button>
             <div className="mobile-brand"><span className="brand-mark small-mark"><Sparkles size={15} /></span></div>
-            <ModelPicker status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites}
+            <ModelPicker status={status} selected={selectedModel} onSelect={setSelectedModel} favorites={favorites} canTest={user.admin}
               onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={() => openSettings()} />
           </div>
           <div className="topbar-title">
@@ -680,7 +692,7 @@ export default function App() {
           user={user} sending={sending} status={status} selectedModel={selectedModel} onSelectModel={setSelectedModel} favorites={favorites}
           onToggleFavorite={toggleFavorite} onRefresh={() => refreshStatus(true)} onOpenSettings={openSettings}
           currentModel={currentModel} currentEffort={currentEffort} onEffort={chooseEffort} webOn={webOn} onToggleWeb={toggleWeb} speakOn={speakOn} onToggleSpeak={toggleSpeak} voiceChat={voiceChat} onToggleVoiceChat={toggleVoiceChat} onVoiceSend={() => sendRef.current?.()} researchOn={researchOn} onToggleResearch={toggleResearch}
-          connectorsAvailable={user.admin && connectorCount > 0} connectorsOn={connectorsOn} onToggleConnectors={toggleConnectors}
+          connectorsAvailable={user.admin && connectorCount > 0} canTestModels={user.admin} connectorsOn={connectorsOn} onToggleConnectors={toggleConnectors}
           skills={[{ id: 'builtin-imagem', name: 'imagem', description: 'Gera uma imagem (configure o provedor em Configurações → Geral)' }, ...library.skills]}
           dictationInterim={dictationInterim} setDictationInterim={setDictationInterim} voiceRef={voiceRef} notify={notify}
           onSend={sendMessage} onStop={stop} textareaRef={textareaRef} />

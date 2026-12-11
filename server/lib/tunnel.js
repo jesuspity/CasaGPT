@@ -41,8 +41,10 @@ function launch() {
     return;
   }
   state = { status: 'starting', url: '', error: '', since: Date.now() };
-  child = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const self = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = self;
   const onData = chunk => {
+    if (child !== self) return;
     const text = String(chunk);
     const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
     if (match && state.url !== match[0]) {
@@ -51,10 +53,12 @@ function launch() {
       console.log(`\n🌐 Acesso de qualquer lugar: ${match[0]}\n`);
     }
   };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-  child.on('error', error => { state = { status: 'error', url: '', error: error.message, since: Date.now() }; });
-  child.on('exit', code => {
+  self.stdout.on('data', onData);
+  self.stderr.on('data', onData);
+  self.on('error', error => { if (child !== self) return; state = { status: 'error', url: '', error: error.message, since: Date.now() }; });
+  self.on('exit', code => {
+    // Um túnel antigo que termina depois de outro ter começado não mexe no novo.
+    if (child !== self) return;
     child = null;
     if (!wanted) return;
     // Caiu (internet fora, Mac dormiu…): tenta de novo em 10 s. O endereço muda.
